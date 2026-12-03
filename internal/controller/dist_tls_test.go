@@ -121,3 +121,41 @@ func TestDistTLSErlFlags(t *testing.T) {
 		}
 	}
 }
+
+func TestClusterDNSNamesPerPodOnlyWithDistribution(t *testing.T) {
+	plain := tlsCluster()
+	plain.Spec.Size = 3
+	for _, n := range clusterDNSNames(plain) {
+		if strings.HasPrefix(n, "c-0.") {
+			t.Fatalf("without distribution TLS no per-pod SAN is added, got %v", clusterDNSNames(plain))
+		}
+	}
+	c := distCluster()
+	c.Spec.Size = 3
+	names := clusterDNSNames(c)
+	for _, want := range []string{
+		"*.c-headless.ns.svc.cluster.local",
+		"c-headless.ns.svc.cluster.local",
+		"c-0.c-headless.ns.svc.cluster.local",
+		"c-1.c-headless.ns.svc.cluster.local",
+		"c-2.c-headless.ns.svc.cluster.local",
+	} {
+		found := false
+		for _, n := range names {
+			found = found || n == want
+		}
+		if !found {
+			t.Errorf("SANs %v are missing %q", names, want)
+		}
+	}
+	for _, n := range names {
+		if n == "c-3.c-headless.ns.svc.cluster.local" {
+			t.Errorf("only spec.size pods are listed: %v", names)
+		}
+	}
+	cert := buildClusterCertificate(c)
+	got := unstructuredNestedStringSlice(unstructuredNestedMap(cert.Object, "spec"), "dnsNames")
+	if len(got) != len(names) {
+		t.Errorf("the Certificate carries every SAN: %v vs %v", got, names)
+	}
+}

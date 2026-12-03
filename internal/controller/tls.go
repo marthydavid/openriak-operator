@@ -80,6 +80,34 @@ func userCertName(riakUserName string) string {
 	return riakUserName + "-client-tls"
 }
 
+// clusterDNSNames lists the DNS SANs of the cluster certificate: the wildcard over
+// every pod FQDN plus the service names, and, with Erlang distribution TLS, one
+// explicit entry per pod. The distribution client checks the peer's certificate
+// against the node's host name (the FQDN in its Erlang node name) and OTP 24's
+// default matching does not honour wildcard SANs, so each pod's FQDN must appear
+// literally. The pods are listed for spec.size; the Certificate is updated before
+// the StatefulSet scales, so a new pod normally starts with a certificate that
+// already names it.
+func clusterDNSNames(cluster *riakv1.RiakCluster) []string {
+	headless := fmt.Sprintf("%s-headless.%s.svc.cluster.local", cluster.Name, cluster.Namespace)
+	names := []string{
+		// Wildcard covering every pod FQDN via the headless service
+		"*." + headless,
+		headless,
+		// Client-facing service
+		fmt.Sprintf("%s.%s.svc.cluster.local", cluster.Name, cluster.Namespace),
+		// Short names for in-cluster resolution
+		cluster.Name + "-headless",
+		cluster.Name,
+	}
+	if distTLSEnabled(cluster) {
+		for i := int32(0); i < cluster.Spec.Size; i++ {
+			names = append(names, fmt.Sprintf("%s-%d.%s", cluster.Name, i, headless))
+		}
+	}
+	return names
+}
+
 // buildClusterCertificate constructs a cert-manager Certificate unstructured object for
 // inter-node and client-facing TLS. The certificate covers wildcard SANs for all pods in
 // the StatefulSet's headless service.
@@ -90,15 +118,9 @@ func buildClusterCertificate(cluster *riakv1.RiakCluster) *unstructured.Unstruct
 		issuerKind = "Issuer"
 	}
 
-	dnsNames := []interface{}{
-		// Wildcard covering every pod FQDN via the headless service
-		fmt.Sprintf("*.%s-headless.%s.svc.cluster.local", cluster.Name, cluster.Namespace),
-		fmt.Sprintf("%s-headless.%s.svc.cluster.local", cluster.Name, cluster.Namespace),
-		// Client-facing service
-		fmt.Sprintf("%s.%s.svc.cluster.local", cluster.Name, cluster.Namespace),
-		// Short names for in-cluster resolution
-		cluster.Name + "-headless",
-		cluster.Name,
+	dnsNames := make([]interface{}, 0)
+	for _, n := range clusterDNSNames(cluster) {
+		dnsNames = append(dnsNames, n)
 	}
 
 	return &unstructured.Unstructured{

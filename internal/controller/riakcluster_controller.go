@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"reflect"
 	"sort"
 	"strings"
 	"time"
@@ -223,7 +224,21 @@ func (r *RiakClusterReconciler) reconcileTLSCertificate(ctx context.Context, clu
 	if apierrors.IsNotFound(err) {
 		return r.Create(ctx, cert)
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	// Keep the SANs in step with the cluster (Erlang distribution TLS lists every pod
+	// FQDN, so scaling or enabling it changes them). Only dnsNames is managed here;
+	// the rest of the Certificate stays as created.
+	want, _, _ := unstructured.NestedSlice(cert.Object, "spec", "dnsNames")
+	have, _, _ := unstructured.NestedSlice(existing.Object, "spec", "dnsNames")
+	if reflect.DeepEqual(want, have) {
+		return nil
+	}
+	if err := unstructured.SetNestedSlice(existing.Object, want, "spec", "dnsNames"); err != nil {
+		return err
+	}
+	return r.Update(ctx, existing)
 }
 
 func (r *RiakClusterReconciler) reconcileStatefulSet(ctx context.Context, cluster *riakv1.RiakCluster) error {
