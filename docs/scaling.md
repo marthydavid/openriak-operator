@@ -122,6 +122,7 @@ success prints `MATCH: Riak holds exactly what the CRs declare`.
 | `-verify-timeout` | how long verification retries before reporting mismatches |
 | `-monitoring` | enable `spec.monitoring` on every cluster and verify the Riak metrics (see below) |
 | `-external-users` | of `-users` per cluster, how many use a certificate from an external CA instead of cert-manager (see below) |
+| `-dist-tls` | run every cluster with the Erlang distribution over mutual TLS (`spec.tls.distribution`, enables cluster TLS) and verify on every node that it runs `inet_tls` and is connected to every other node (`DIST-TLS OK`). Works with `-stress`, `-soak` and `-verify-only`. See [Distribution TLS test results](dist-tls-test-results.md) |
 | `-scrape-kind` | with `-monitoring`: `PodMonitor`, `ServiceMonitor` or `None` (default: the operator's) |
 | `-stress` | also stress-test Riak with the example application over mTLS (see [Stress-testing Riak](#stress-testing-riak)) |
 | `-stress-duration` | timed load per client (default `1m`) |

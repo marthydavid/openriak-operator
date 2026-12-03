@@ -14,6 +14,9 @@ A production-ready Kubernetes operator for managing Riak clusters with full life
   certificate) and authenticate users with client certificates (`spec.certificateRef`), issued
   either by cert-manager or by an external CA you bring (`spec.tls.additionalClientCAs`). The
   certificate's CommonName is the Riak username ([full guide](docs/mtls.md))
+- **Erlang distribution over mutual TLS**: `spec.tls.distribution.enabled` runs the node-to-node channel
+  (clustering, handoff, `riak-admin`) over `inet_tls`, trusting the cluster CA only
+  ([guide](docs/mtls.md#erlang-distribution-over-mutual-tls), [test results](docs/dist-tls-test-results.md))
 - **Configurable Operand Image**: Set a fleet-wide default Riak image via the operator's
   `--riak-image` flag, overridable per cluster with `spec.image` ([config reference](docs/operator-configuration.md))
 - **Health Checks**: Lightweight TCP liveness/readiness probes on the protobuf port

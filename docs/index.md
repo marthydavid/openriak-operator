@@ -34,4 +34,6 @@ cluster in the same namespace via `spec.clusterName`.
     Users authenticate with **client certificates only**. There are no passwords: `RiakUser`
     requires `spec.certificateRef`, and the certificate comes either from
     [cert-manager](https://cert-manager.io) or from an external CA you bring. See
-    [mTLS authentication](mtls.md).
+    [mTLS authentication](mtls.md). The Erlang distribution between the nodes can be secured the same way
+    ([Erlang distribution over mutual TLS](mtls.md#erlang-distribution-over-mutual-tls); measured cost:
+    [Distribution TLS test results](dist-tls-test-results.md)).
