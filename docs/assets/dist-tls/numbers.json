@@ -81,34 +81,34 @@
   },
   {
     "label": "soak: throughput",
-    "plain": 595.8467391304348,
+    "plain": 583.359737417943,
     "tls": 575.1310722100657,
     "unit": "ops/s",
     "higher_better": true,
-    "change": -3.4766770647433773
+    "change": -1.410564473355491
   },
   {
     "label": "soak: p99 latency",
-    "plain": 516.13,
+    "plain": 807.94,
     "tls": 842.37,
     "unit": "ms",
     "higher_better": false,
-    "change": 63.20888148334723
+    "change": 4.261455058543945
   },
   {
     "label": "soak: Riak memory",
-    "plain": 3.3310546875,
+    "plain": 2.1611328125,
     "tls": 1.85546875,
     "unit": "GiB",
     "higher_better": false,
-    "change": -44.297859865142186
+    "change": -14.143696339810214
   },
   {
     "label": "soak: error rate",
-    "plain": 0.002330950441546115,
+    "plain": 0.005891002879569811,
     "tls": 0.0003864670355091951,
     "unit": "%",
     "higher_better": false,
-    "change": -83.42019510063662
+    "change": -93.43970723814317
   }
 ]
