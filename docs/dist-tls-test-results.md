@@ -12,9 +12,9 @@ Ready.
     it: **0 errors, 0 lost and 0 corrupt values** in the stress test, Riak matched the CRs on every node at
     every stage, no Riak pod and not the operator restarted. The price is **roughly 18-42 % longer
     convergence** (the `riak-admin` calls the operator makes now do a TLS handshake each), **about 6 %
-    lower stress throughput with 7-10 % higher p99 latency**, and no measurable difference in the Basho Bench
+    lower stress throughput with 21-27 % higher p95 and 7-10 % higher p99 latency**, and no measurable difference in the Basho Bench
     run. The 4-hour soak passed in both modes with no lost or corrupt data and 1.4 % lower average
-    throughput with TLS, but the TLS run had 13 short windows of 3-12 s p99 that the plain run did not. These
+    throughput with TLS and about 30 % higher median latency (+11-15 ms), but the TLS run had 13 short windows of 3-12 s p99 that the plain run did not. These
     are single runs on a shared cluster, so treat differences of a few percent as noise.
 
 ## Change per metric
@@ -73,8 +73,8 @@ one run per cell.
 | Mean over 3 clusters | Plain | TLS | Change |
 |----------------------|-------|-----|--------|
 | Throughput (ops/s) | 5,384 | 5,048 | -6.2 % |
-| Put p99 (ms) | 47.2 | 50.4 | +6.8 % |
-| Get p99 (ms) | 38.9 | 42.7 | +9.7 % |
+| Put p50 / p95 / p99 (ms) | 4.6 / 21.3 / 47.2 | 4.7 / 25.7 / 50.4 | +2 % / +21 % / +7 % |
+| Get p50 / p95 / p99 (ms) | 2.8 / 16.1 / 38.9 | 3.0 / 20.4 / 42.7 | +7 % / +27 % / +10 % |
 | Errors, lost, corrupt | 0, 0, 0 | 0, 0, 0 | |
 
 Per cluster the throughput was 5,491 / 5,511 / 5,151 ops/s plain and 5,544 / 4,187 / 5,414 ops/s with TLS: two
@@ -89,7 +89,7 @@ writes, `node_gets` to the reads, `vnode_puts` at least a write quorum).
 
 The [soak-shaped Basho Bench run](basho-bench.md) (600 ops/s targeted, closed loop). It does not reach its
 target in either mode, as in the [earlier run](basho-bench.md#results); the harness verdict stays "not
-passed" for both. Plain distribution: 232 ops/s, p99 1.68 s, 0.37 % errors. Over TLS: 225 ops/s, p99 1.71 s,
+passed" for both. Plain distribution: 232 ops/s, p99 1.68 s, 0.37 % errors. Over TLS: 225 ops/s, p99 1.71 s (the load tool reports only p99 per window),
 0.13 % errors. Neither run had an OOM kill or a restart. The load generator is the limit here, not the
 distribution, so this run says only that TLS did not make it worse.
 
@@ -106,15 +106,18 @@ keys read back clean, no OOM kill, no restart, and Riak matched the CRs on every
 |---|---|---|---|
 | Operations | 8.40 M | 8.28 M | |
 | Average throughput (target 600 ops/s) | 583.4 | 575.1 | -1.4 % |
-| Median p99 latency | 808 ms | 842 ms | +4.3 % |
-| Put p99 / get p99 (whole run) | 831 / 711 ms | 826 / 758 ms | -0.6 % / +6.5 % |
+| Put p50 / p95 / p99 (ms) | 49.1 / 542 / 831 | 63.9 / 647 / 826 | +30 % / +19 % / -1 % |
+| Get p50 / p95 / p99 (ms) | 38.0 / 457 / 711 | 49.1 / 617 / 758 | +29 % / +35 % / +7 % |
+| Median of the 30 s p99 windows | 808 ms | 842 ms | +4.3 % |
 | Windows at p99 above 3 s | 0 | 13 (worst 11.8 s) | |
 | Lowest throughput window | 522 ops/s | 287 ops/s | |
 | Errors (client read timeouts) | 495 (0.006 %) | 32 (0.0004 %) | |
 | Peak Riak memory | 2.16 GiB | 1.86 GiB | |
 
-Over the whole run TLS cost little: 1.4 % of throughput and a few percent of median latency, the same size as
-in the stress run. Both runs sagged in the same way, from about 590 ops/s in the first hour to 567 in the last as
+Over the whole run TLS cost little throughput (1.4 %) but it is visible in the body of the latency
+distribution, not only in the tail: median put and get latency are about 30 % higher (+15 ms and +11 ms),
+p95 is 19-35 % higher, and p99 is within a few percent. The same shape shows in the stress run (p50 +2-7 %,
+p95 +21-27 %, p99 +7-10 %). Both runs sagged in the same way, from about 590 ops/s in the first hour to 567 in the last as
 the data volumes filled to 80 GiB per node. The difference is in the tail: the TLS run had 13 sampling windows
 (30 s each, spread over the run, none with a restart or a node down) where p99 was 3-12 s and throughput fell to
 290-540 ops/s, and the plain run had none. The plain run instead had about 15 times more client read timeouts.
