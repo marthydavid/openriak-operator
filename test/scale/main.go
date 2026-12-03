@@ -83,6 +83,7 @@ type opts struct {
 	operatorNamespace string
 
 	stress          bool
+	distTLS         bool
 	stressDuration  time.Duration
 	stressThreads   int
 	stressClients   int
@@ -157,6 +158,9 @@ func main() {
 	flag.BoolVar(&o.soak.noScale, "soak-no-scale", false, "only observe: never change the cluster")
 	flag.BoolVar(&o.verify, "verify", true, "after convergence, check that what Riak holds equals what the CRs declare")
 	flag.BoolVar(&o.verifyOnly, "verify-only", false, "only verify an existing namespace; create nothing")
+	flag.BoolVar(&o.distTLS, "dist-tls", false,
+		"run the Erlang distribution of every cluster over mutual TLS (spec.tls.distribution) and verify it "+
+			"on every node (enables cluster TLS)")
 	flag.BoolVar(&o.stress, "stress", false,
 		"also stress-test Riak: run the example application (examples/stressapp) against every cluster over mTLS "+
 			"and check its results and Riak's metrics (enables TLS on the clusters)")
@@ -305,6 +309,9 @@ func runVerifyOnly(ctx context.Context, c client.Client, o opts) error {
 		if err := verifyCertsEventually(ctx, c, o); err != nil {
 			return err
 		}
+		if err := verifyDistTLSEventually(ctx, c, o); err != nil {
+			return err
+		}
 	}
 	if o.monitoring {
 		if err := verifyMetricsEventually(ctx, c, o); err != nil {
@@ -338,6 +345,9 @@ func runStages(ctx context.Context, c client.Client, o opts) error {
 	}
 	if o.certsEnabled() {
 		if err := verifyCertsEventually(ctx, c, o); err != nil {
+			return err
+		}
+		if err := verifyDistTLSEventually(ctx, c, o); err != nil {
 			return err
 		}
 	}
