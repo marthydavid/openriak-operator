@@ -115,7 +115,7 @@ func TestTLSVolumeForDistribution(t *testing.T) {
 }
 
 func TestDistTLSErlFlags(t *testing.T) {
-	for _, want := range []string{"-proto_dist inet_tls", "-ssl_dist_optfile " + distTLSConfFile} {
+	for _, want := range []string{"-proto_dist inet_tls", "-ssl_dist_optfile " + distTLSConfFile, "-riak_core enable_dist_mon false"} {
 		if !strings.Contains(distTLSErlFlags, want) {
 			t.Errorf("ERL_AFLAGS %q is missing %q", distTLSErlFlags, want)
 		}

@@ -155,7 +155,7 @@ spec:
 
 The operator projects `ssl_dist.conf` and `dist-ca.crt` into `/etc/riak/certs` next to the node
 certificate and sets `ERL_AFLAGS="-proto_dist inet_tls -ssl_dist_optfile /etc/riak/certs/ssl_dist.conf"`
-on the Riak container. `ERL_AFLAGS` reaches the node and the `riak-admin` the operator runs through
+(plus `-riak_core enable_dist_mon false`, see below) on the Riak container. `ERL_AFLAGS` reaches the node and the `riak-admin` the operator runs through
 `kubectl exec` alike, so both speak the same protocol; `vm.args` is not touched.
 
 - **Trust:** the distribution trusts `dist-ca.crt`, the cluster CA only. `spec.tls.additionalClientCAs`
@@ -169,6 +169,10 @@ on the Riak container. `ERL_AFLAGS` reaches the node and the `riak-admin` the op
   for `spec.size` pods) next to the wildcard, and keeps the Certificate's `dnsNames` in step when you
   scale. The Certificate is updated before the StatefulSet scales; a new pod that still started with
   the old certificate fails its readiness check and restarts onto the new one.
+- **`riak_core_dist_mon` is disabled.** That riak_core process enlarges the socket buffers of every
+  distribution connection with `inet:setopts/2`, which fails on a TLS connection (a process, not a port)
+  and takes the node down. The operator therefore sets `riak_core.enable_dist_mon=false`; the only loss is
+  the larger distribution socket buffers, a TCP tuning that does not apply under TLS.
 - **Status:** `status.tlsStatus.distributionReady` is true once the certificate is issued and every
   node is running.
 - **Enabling or disabling is an outage.** A TLS node and a plain node cannot talk to each other, so
