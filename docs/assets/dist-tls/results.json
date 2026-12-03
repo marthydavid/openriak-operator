@@ -1,0 +1,120 @@
+{
+  "scale": {
+    "plain": {
+      "clusters_ready_s": 108.0,
+      "buckets_ready_s": 168.0,
+      "users_ready_s": 290.0,
+      "total_ready_s": 290.0
+    },
+    "tls": {
+      "clusters_ready_s": 127.0,
+      "buckets_ready_s": 214.0,
+      "users_ready_s": 411.0,
+      "total_ready_s": 411.0
+    }
+  },
+  "external": {
+    "plain": {
+      "clusters_ready_s": 107.0,
+      "buckets_ready_s": 122.0,
+      "users_ready_s": 162.0,
+      "total_ready_s": 162.0
+    },
+    "tls": {
+      "clusters_ready_s": 117.0,
+      "buckets_ready_s": 132.0,
+      "users_ready_s": 197.0,
+      "total_ready_s": 197.0
+    }
+  },
+  "stress": {
+    "plain": {
+      "ops_s": [
+        5491.0,
+        5511.0,
+        5151.0
+      ],
+      "put_p99_ms": [
+        45.1,
+        43.8,
+        52.6
+      ],
+      "get_p99_ms": [
+        37.1,
+        34.8,
+        44.9
+      ],
+      "errors_lost_corrupt": 0
+    },
+    "tls": {
+      "ops_s": [
+        5544.0,
+        4187.0,
+        5414.0
+      ],
+      "put_p99_ms": [
+        46.3,
+        56.4,
+        48.4
+      ],
+      "get_p99_ms": [
+        38.5,
+        48.4,
+        41.2
+      ],
+      "errors_lost_corrupt": 0
+    }
+  },
+  "bench": {
+    "plain": {
+      "avg_ops_s": 232.07169643716924,
+      "p99_ms": 1681.201,
+      "error_pct": 0.3675807854785996,
+      "mem_peak_gib": 3.001953125,
+      "ops": 381366,
+      "errors": 1407,
+      "hours": 0.46,
+      "oom": 0,
+      "restarts": 0,
+      "integrity": "not checked"
+    },
+    "tls": {
+      "avg_ops_s": 224.9484090512878,
+      "p99_ms": 1710.003,
+      "error_pct": 0.12792712030721892,
+      "mem_peak_gib": 1.8427734375,
+      "ops": 412207,
+      "errors": 528,
+      "hours": 0.44,
+      "oom": 0,
+      "restarts": 0,
+      "integrity": "not checked"
+    }
+  },
+  "soak": {
+    "plain": {
+      "avg_ops_s": 595.8467391304348,
+      "p99_ms": 516.13,
+      "error_pct": 0.002330950441546115,
+      "mem_peak_gib": 3.3310546875,
+      "ops": 8579991,
+      "errors": 200,
+      "hours": 4.18,
+      "oom": 0,
+      "restarts": 0,
+      "integrity": "clean"
+    },
+    "tls": {
+      "avg_ops_s": 575.1310722100657,
+      "p99_ms": 842.37,
+      "error_pct": 0.0003864670355091951,
+      "mem_peak_gib": 1.85546875,
+      "ops": 8280105,
+      "errors": 32,
+      "hours": 4.21,
+      "oom": 0,
+      "restarts": 0,
+      "integrity": "clean"
+    }
+  }
+}

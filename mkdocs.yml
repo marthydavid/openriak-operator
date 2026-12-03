@@ -57,5 +57,6 @@ nav:
       - Scale test results: scale-test-results.md
       - Soak test results: soak-test-results.md
       - Basho Bench: basho-bench.md
+      - Distribution TLS test results: dist-tls-test-results.md
       - Test environment: test-environment.md
       - Troubleshooting: troubleshooting.md

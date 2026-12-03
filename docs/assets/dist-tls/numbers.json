@@ -1,0 +1,114 @@
+[
+  {
+    "label": "scale: clusters Ready",
+    "plain": 108.0,
+    "tls": 127.0,
+    "unit": "s",
+    "higher_better": false,
+    "change": 17.59259259259259
+  },
+  {
+    "label": "scale: buckets Ready",
+    "plain": 168.0,
+    "tls": 214.0,
+    "unit": "s",
+    "higher_better": false,
+    "change": 27.380952380952383
+  },
+  {
+    "label": "scale: users Ready",
+    "plain": 290.0,
+    "tls": 411.0,
+    "unit": "s",
+    "higher_better": false,
+    "change": 41.724137931034484
+  },
+  {
+    "label": "external CA: all Ready",
+    "plain": 162.0,
+    "tls": 197.0,
+    "unit": "s",
+    "higher_better": false,
+    "change": 21.604938271604937
+  },
+  {
+    "label": "stress: throughput",
+    "plain": 5384.333333333333,
+    "tls": 5048.333333333333,
+    "unit": "ops/s",
+    "higher_better": true,
+    "change": -6.240326874264842
+  },
+  {
+    "label": "stress: put p99",
+    "plain": 47.166666666666664,
+    "tls": 50.36666666666667,
+    "unit": "ms",
+    "higher_better": false,
+    "change": 6.7844522968197944
+  },
+  {
+    "label": "stress: get p99",
+    "plain": 38.93333333333333,
+    "tls": 42.699999999999996,
+    "unit": "ms",
+    "higher_better": false,
+    "change": 9.674657534246574
+  },
+  {
+    "label": "Basho Bench: throughput",
+    "plain": 232.07169643716924,
+    "tls": 224.9484090512878,
+    "unit": "ops/s",
+    "higher_better": true,
+    "change": -3.06943392720447
+  },
+  {
+    "label": "Basho Bench: p99 latency",
+    "plain": 1681.201,
+    "tls": 1710.003,
+    "unit": "ms",
+    "higher_better": false,
+    "change": 1.7131800421246421
+  },
+  {
+    "label": "Basho Bench: error rate",
+    "plain": 0.3675807854785996,
+    "tls": 0.12792712030721892,
+    "unit": "%",
+    "higher_better": false,
+    "change": -65.19754966499282
+  },
+  {
+    "label": "soak: throughput",
+    "plain": 595.8467391304348,
+    "tls": 575.1310722100657,
+    "unit": "ops/s",
+    "higher_better": true,
+    "change": -3.4766770647433773
+  },
+  {
+    "label": "soak: p99 latency",
+    "plain": 516.13,
+    "tls": 842.37,
+    "unit": "ms",
+    "higher_better": false,
+    "change": 63.20888148334723
+  },
+  {
+    "label": "soak: Riak memory",
+    "plain": 3.3310546875,
+    "tls": 1.85546875,
+    "unit": "GiB",
+    "higher_better": false,
+    "change": -44.297859865142186
+  },
+  {
+    "label": "soak: error rate",
+    "plain": 0.002330950441546115,
+    "tls": 0.0003864670355091951,
+    "unit": "%",
+    "higher_better": false,
+    "change": -83.42019510063662
+  }
+]
