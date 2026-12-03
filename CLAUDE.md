@@ -193,6 +193,34 @@ Password authentication was removed entirely: `RiakUser.spec.certificateRef` is 
 users authenticate by mTLS client certificate (CN == username). There is no password field,
 no password executor path, and therefore no default password.
 
+## Erlang distribution over TLS (`spec.tls.distribution`)
+
+Implemented in `internal/controller/tls.go` (ConfigMap `<cluster>-dist-tls`, projected volume, `ERL_AFLAGS`,
+`clusterDNSNames`). Things that only a live cluster showed, so do not "simplify" them away:
+
+- The distribution client always sends the node's FQDN as SNI and OTP 24 (Riak 3.0/3.2 images) matches SANs
+  **literally**, ignoring wildcards. The certificate must therefore list every pod FQDN
+  (`<cluster>-<n>.<cluster>-headless.<ns>.svc.cluster.local`); the wildcard alone gives
+  `{bad_cert,hostname_check_failed}` and every node crash-loops. `server_name_indication` in the optfile is
+  ignored (OTP puts its own first), so it cannot be worked around there.
+- `riak_core_dist_mon` crashes on a TLS distribution connection (`inet:setopts` on a process), so
+  `ERL_AFLAGS` carries `-riak_core enable_dist_mon false`. `advanced.config` is not an option: the image ships
+  one that sets other keys.
+- `dist-ca.crt` is the cluster CA only. Never point the distribution at the trust bundle
+  (`additionalClientCAs`): an external user CA must not be able to join the cluster as a node.
+- `test/scale -dist-tls` (works with `-stress`, `-soak`) verifies `inet_tls` on every node (`DIST-TLS OK`).
+  `hack/dist-tls-report.py` draws the plain-vs-TLS charts for `docs/dist-tls-test-results.md`.
+
+### Testing on metal1 (OKD) with a PR build
+
+CI publishes `ghcr.io/marthydavid/openriak-operator:pr-<N>`. **Deploy it by digest, not by tag**: the cluster's
+Nexus mirror caches tags and kept serving an older `pr-<N>` after new commits were pushed, so the operator
+silently ran old code. Get the digest from the registry (`Accept: application/vnd.oci.image.index.v1+json` against
+`ghcr.io/v2/marthydavid/openriak-operator/manifests/pr-<N>`, `docker-content-digest` header) and
+`kubectl -n openriak-system set image deploy/openriak-operator '*=ghcr.io/marthydavid/openriak-operator@sha256:...'`.
+Apply the CRD from `config/crd/bases` first (server-side apply). A harness run that shows
+`clusters 0/3` for minutes is not slow: look at the pods, a crash loop shows within 2-3 minutes.
+
 ## Finalizer Pattern
 
 Every controller follows this order in Reconcile:

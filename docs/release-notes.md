@@ -1,5 +1,41 @@
 # Release notes
 
+## Unreleased
+
+### New
+
+- **Erlang distribution over mutual TLS** ([#113](https://github.com/marthydavid/openriak-operator/issues/113),
+  [#114](https://github.com/marthydavid/openriak-operator/pull/114)). The new optional
+  **`spec.tls.distribution.enabled`** runs the node-to-node channel (clustering, ring gossip, handoff and the
+  `riak-admin` tool) over TLS (`-proto_dist inet_tls`) with mutual authentication. Until now `spec.tls` secured
+  only the HTTPS and protobuf listeners and the distribution was plain TCP behind the cookie. The operator
+  creates a `<cluster>-dist-tls` ConfigMap with the `ssl_dist_optfile`, mounts it with a cluster-CA-only
+  `dist-ca.crt` (`spec.tls.additionalClientCAs` is never trusted by the distribution), and reports
+  `status.tlsStatus.distributionReady`. Requires `spec.tls.enabled`. Measured cost and the checks that were run:
+  [Distribution TLS test results](dist-tls-test-results.md); how it works and its limits:
+  [Erlang distribution over mutual TLS](mtls.md#erlang-distribution-over-mutual-tls).
+- **`test/scale -dist-tls`**: runs every cluster of the scale, stress and soak harness with distribution TLS and
+  verifies on every node that it runs `inet_tls` and is connected to every peer.
+
+!!! warning "Turning it on or off restarts the cluster into a split"
+    A TLS node and a plain node cannot talk to each other, so the rolling update that applies the change leaves
+    the cluster split until the last pod restarts. Enable it on a new cluster or in a maintenance window.
+
+### Fixes
+
+- The cluster `Certificate` was only ever created: its `dnsNames` are now kept in step with the cluster (they
+  change when distribution TLS is on and `spec.size` changes).
+
+### Things the live tests found (all fixed in the same change)
+
+- **OTP 24 does not match wildcard SANs.** The distribution client checks the peer against the node's host name,
+  always sent as the SNI name, and matches it literally, so the wildcard `*.<cluster>-headless...` never matched
+  (`{bad_cert,hostname_check_failed}`) and every node crash-looped. With distribution TLS the certificate now
+  lists every pod FQDN.
+- **`riak_core_dist_mon` cannot run over TLS.** It calls `inet:setopts/2` on each distribution connection,
+  which is a process, not a port, under `inet_tls`; the call raises `function_clause` and the node stops. The
+  operator sets `riak_core.enable_dist_mon=false` (the monitor only enlarged TCP socket buffers).
+
 ## Operator 1.1.0 / chart 1.1.0
 
 Riak pods can now start on a freshly provisioned volume under a non-root image, and the Riak container is
