@@ -1,8 +1,33 @@
 # Release notes
 
-## Unreleased
+## Operator 1.2.0 / chart 1.2.0
 
-### New
+Rolling updates now wait for Riak's data transfers, the pod termination grace period is longer, and the
+Erlang distribution between the nodes can run over mutual TLS. This release changes the `RiakCluster` CRD
+(new optional fields, see below) and adds a `PodDisruptionBudget` permission to the chart's RBAC, so
+`helm upgrade` applies a new schema; if you manage CRDs yourself, apply `config/crd/bases` from the `v1.2.0`
+tag first.
+
+!!! warning "Existing clusters roll once on upgrade"
+    The new default `terminationGracePeriodSeconds` (300, was 60) changes the pod template, so each existing
+    `RiakCluster` restarts its pods once after the operator is upgraded. The restart runs one pod at a time,
+    each only after the previous node is Ready and `riak-admin transfers` is idle.
+
+### Transfer-aware rolling updates ([#108](https://github.com/marthydavid/openriak-operator/issues/108), [#109](https://github.com/marthydavid/openriak-operator/pull/109))
+
+- The operator drives the StatefulSet rollout itself. A template change restarts nothing on its own; the
+  operator lowers `rollingUpdate.partition` one ordinal at a time (seed pod last), and only when every pod is
+  Ready and a valid ring member and `riak-admin transfers` shows no active or pending transfers. Progress and
+  the reason for waiting are reported in the `UpdateInProgress`, `RolloutBlocked` and `RolloutStalled`
+  conditions; a stalled rollout keeps waiting and never forces a restart.
+- New optional fields: `spec.rollout.{waitForTransfers,paused,stallTimeout}`,
+  `spec.terminationGracePeriodSeconds` (default 300, was 60) and `spec.podDisruptionBudget.enabled`
+  (default true, `maxUnavailable: 1`).
+- Fixed in the same line: an idle node prints an empty `Active Transfers:` header, which the first parser
+  version read as busy, so a rollout waited forever (it failed safe, nothing restarted). Only content under
+  the header or a `waiting to handoff` line now means busy.
+
+### New: Erlang distribution over mutual TLS
 
 - **Erlang distribution over mutual TLS** ([#113](https://github.com/marthydavid/openriak-operator/issues/113),
   [#114](https://github.com/marthydavid/openriak-operator/pull/114)). The new optional
@@ -23,6 +48,7 @@
 
 ### Fixes
 
+- Kubernetes client libraries updated to v0.35.10.
 - The cluster `Certificate` was only ever created: its `dnsNames` are now kept in step with the cluster (they
   change when distribution TLS is on and `spec.size` changes).
 
