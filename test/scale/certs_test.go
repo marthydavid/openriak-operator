@@ -332,3 +332,20 @@ func TestVerifyCerts_bothPatterns(t *testing.T) {
 		}
 	})
 }
+
+func TestDistTLSOption(t *testing.T) {
+	o := opts{users: 2, distTLS: true}
+	if !o.certsEnabled() {
+		t.Fatal("-dist-tls needs cluster TLS")
+	}
+	tls := o.clusterTLS()
+	if tls == nil || tls.Distribution == nil || !tls.Distribution.Enabled {
+		t.Fatalf("want distribution TLS on, got %+v", tls)
+	}
+	if got := (opts{users: 2, stress: true}).clusterTLS(); got.Distribution != nil {
+		t.Fatal("distribution TLS must stay off unless -dist-tls")
+	}
+	if soakTLS(opts{}).Distribution != nil || soakTLS(opts{distTLS: true}).Distribution == nil {
+		t.Fatal("the soak cluster follows -dist-tls")
+	}
+}

@@ -117,7 +117,7 @@ func isExternalUser(o opts, u int) bool {
 
 // certsEnabled reports whether clusters run with TLS: the stress clients and the
 // external-CA users both need it (client certificates only work over TLS).
-func (o opts) certsEnabled() bool { return o.stress || o.externalUsers > 0 }
+func (o opts) certsEnabled() bool { return o.stress || o.externalUsers > 0 || o.distTLS }
 
 // clusterTLS is the spec.tls the harness gives every cluster, or nil without TLS.
 // The server certificate always comes from the scale CA Issuer; with external
@@ -129,6 +129,9 @@ func (o opts) clusterTLS() *riakv1.TLSConfig {
 	tls := &riakv1.TLSConfig{
 		Enabled:     true,
 		CertManager: &riakv1.CertManagerConfig{IssuerName: "scale-issuer", IssuerKind: "Issuer"},
+	}
+	if o.distTLS {
+		tls.Distribution = &riakv1.DistributionTLS{Enabled: true}
 	}
 	if o.externalUsers > 0 {
 		tls.AdditionalClientCAs = []riakv1.TrustedCASource{{SecretRef: &corev1.SecretKeySelector{

@@ -142,10 +142,7 @@ func soakCRs(o opts) (*riakv1.RiakCluster, []*riakv1.RiakBucket, []*riakv1.RiakU
 			},
 			PodAntiAffinity: s.podAntiAffinity,
 			Monitoring:      &riakv1.MonitoringConfig{Enabled: true, ScrapeKind: o.scrapeKind},
-			TLS: &riakv1.TLSConfig{
-				Enabled:     true,
-				CertManager: &riakv1.CertManagerConfig{IssuerName: "scale-issuer", IssuerKind: "Issuer"},
-			},
+			TLS:             soakTLS(o),
 		},
 	}
 	var buckets []*riakv1.RiakBucket
@@ -897,4 +894,17 @@ func printSoakReport(o opts, st *soakState, sum stressSummary, results []stressR
 		}
 	}
 	fmt.Println("──────────────────────────────────")
+}
+
+// soakTLS is the soak cluster's spec.tls: always on, with the Erlang distribution
+// over mutual TLS when -dist-tls is set.
+func soakTLS(o opts) *riakv1.TLSConfig {
+	tls := &riakv1.TLSConfig{
+		Enabled:     true,
+		CertManager: &riakv1.CertManagerConfig{IssuerName: "scale-issuer", IssuerKind: "Issuer"},
+	}
+	if o.distTLS {
+		tls.Distribution = &riakv1.DistributionTLS{Enabled: true}
+	}
+	return tls
 }
