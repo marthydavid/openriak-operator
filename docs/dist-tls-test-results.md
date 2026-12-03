@@ -13,9 +13,9 @@ Ready.
     every stage, no Riak pod and not the operator restarted. The price is **roughly 18-42 % longer
     convergence** (the `riak-admin` calls the operator makes now do a TLS handshake each), **about 6 %
     lower stress throughput with 7-10 % higher p99 latency**, and no measurable difference in the Basho Bench
-    run. The 4-hour soak passed with no lost or corrupt data but ran at 3.5 % lower throughput and a higher
-    tail latency than the October plain run (not a same-day comparison). These are single runs on a shared
-    cluster, so treat differences of a few percent as noise.
+    run. The 4-hour soak passed in both modes with no lost or corrupt data and 1.4 % lower average
+    throughput with TLS, but the TLS run had 13 short windows of 3-12 s p99 that the plain run did not. These
+    are single runs on a shared cluster, so treat differences of a few percent as noise.
 
 ## Change per metric
 
@@ -33,7 +33,7 @@ worse, grey is inside a 5 % noise band.
 | Scale test, both certificate patterns (3 cert-manager and 3 external-CA users per cluster) | passed | passed |
 | Stress test: 2 clients x 16 threads per cluster, 90 s, metrics cross-check | passed | passed |
 | Basho Bench: 10 mTLS clients, 128 KiB objects, 28 minutes | 232 ops/s, not at target | 225 ops/s, not at target |
-| Soak: 600 ops/s of 128 KiB objects, 4 h | passed ([earlier run](soak-test-results.md)) | passed, see [Soak](#soak) |
+| Soak: 600 ops/s of 128 KiB objects, 4 h | passed | passed, see [Soak](#soak) |
 | fsgroup check on `lvms-vg1` (OpenShift) | passed | not affected (no operator involved) |
 | Offline: stress client (22 tests), soak report (12 tests), operator unit tests and envtest suite | passed | passed |
 
@@ -98,27 +98,28 @@ distribution, so this run says only that TLS did not make it worse.
 ![Soak test](assets/dist-tls/soak-light.svg#only-light)
 ![Soak test](assets/dist-tls/soak-dark.svg#only-dark)
 
-600 ops/s of 128 KiB objects against 3 nodes for 4 h 12 min, 10 mTLS clients: **passed** (`SOAK OK`). 8.28 M
-operations, 32 errors (all client read timeouts, 0.0004 %), **0 lost, 0 corrupt, 0 stale**, 479,970 keys read
-back clean, no OOM kill, no restart, and Riak matched the CRs on every node afterwards.
+Both soaks ran back to back on the same day with the same parameters: 600 ops/s of 128 KiB objects against 3
+nodes for 4 h 12 min, 10 mTLS clients. **Both passed** (`SOAK OK`): 0 lost, 0 corrupt, 0 stale, about 480,000
+keys read back clean, no OOM kill, no restart, and Riak matched the CRs on every node afterwards.
 
-| | Plain ([2026-10-07](soak-test-results.md)) | TLS |
-|---|---|---|
-| Average throughput (target 600 ops/s) | 595.8 | 575.1 (-3.5 %) |
-| Median p99 latency | 516 ms | 842 ms (+63 %) |
-| p99 of the p99 samples | 1.2 s | 8.2 s |
-| Samples at 95 % of target or better | 96.7 % | 82.1 % |
-| Errors | 200 (0.0023 %) | 32 (0.0004 %) |
-| Peak Riak memory | 3.33 GiB | 1.86 GiB |
+| | Plain | TLS | Change |
+|---|---|---|---|
+| Operations | 8.40 M | 8.28 M | |
+| Average throughput (target 600 ops/s) | 583.4 | 575.1 | -1.4 % |
+| Median p99 latency | 808 ms | 842 ms | +4.3 % |
+| Put p99 / get p99 (whole run) | 831 / 711 ms | 826 / 758 ms | -0.6 % / +6.5 % |
+| Windows at p99 above 3 s | 0 | 13 (worst 11.8 s) | |
+| Lowest throughput window | 522 ops/s | 287 ops/s | |
+| Errors (client read timeouts) | 495 (0.006 %) | 32 (0.0004 %) | |
+| Peak Riak memory | 2.16 GiB | 1.86 GiB | |
 
-The correctness result is the same; the speed result is **not as clean as in the other suites**. Throughput
-and latency were steady for the first 3 h (582, 580 and 573 ops/s per hour, median p99 about 810-850 ms), then
-latency rose in the last hour, and about ten sampling windows spread over the run dropped to 290-540 ops/s with
-p99 of 3-12 s (12:41, 14:00, 14:14, 15:49 and others). Nothing restarted and no node went down during them. I did
-not find the cause. A plain run of the same four hours was **not repeated on the same day**, so the
-comparison is against the October run, and the lower memory peak shows the two runs did not see the same
-conditions. Read the latency difference as "worse than the October run, cause not isolated" and not as a measured
-cost of TLS: the 90 s stress run, done back to back in both modes, differs by 7-10 % at p99.
+Over the whole run TLS cost little: 1.4 % of throughput and a few percent of median latency, the same size as
+in the stress run. Both runs sagged in the same way, from about 590 ops/s in the first hour to 567 in the last as
+the data volumes filled to 80 GiB per node. The difference is in the tail: the TLS run had 13 sampling windows
+(30 s each, spread over the run, none with a restart or a node down) where p99 was 3-12 s and throughput fell to
+290-540 ops/s, and the plain run had none. The plain run instead had about 15 times more client read timeouts.
+The cause of the TLS excursions was not found; a single run per mode cannot say whether they belong to TLS or
+to the shared cluster. Per-pod data volume and memory were alike in both runs.
 
 !!! warning "The first attempt"
     A first 4-hour run was cut short at 2 h 07 min by a platform event, not by the operator or TLS: a new
@@ -167,7 +168,7 @@ and Basho Bench artifacts); each pair is a plain and a TLS run.
 - One run per suite and mode. The cluster is shared, so other workloads and a platform event (see the soak)
   add noise; differences under about 5 % are not meaningful, and the convergence figures would need repeats
   to give a confidence interval.
-- The plain soak figure is the [recorded run of 2026-10-07](soak-test-results.md), not a fresh one: the same
-  parameters and hardware, but a different day and cluster load.
+- The soak is the one suite where the two modes differ in the tail (13 TLS windows above 3 s p99, none plain) while
+  the averages agree; one run each cannot separate TLS from cluster noise.
 - The stress and Basho Bench loads run over the protobuf mTLS listener in both modes; they exercise the
   distribution only through replica coordination, handoff and the metrics calls, not directly.

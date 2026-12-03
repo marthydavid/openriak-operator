@@ -93,13 +93,13 @@
   },
   "soak": {
     "plain": {
-      "avg_ops_s": 595.8467391304348,
-      "p99_ms": 516.13,
-      "error_pct": 0.002330950441546115,
-      "mem_peak_gib": 3.3310546875,
-      "ops": 8579991,
-      "errors": 200,
-      "hours": 4.18,
+      "avg_ops_s": 583.359737417943,
+      "p99_ms": 807.94,
+      "error_pct": 0.005891002879569811,
+      "mem_peak_gib": 2.1611328125,
+      "ops": 8402149,
+      "errors": 495,
+      "hours": 4.21,
       "oom": 0,
       "restarts": 0,
       "integrity": "clean"
