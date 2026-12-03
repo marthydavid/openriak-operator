@@ -121,6 +121,17 @@ func (r *RiakClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		return ctrl.Result{}, err
 	}
 
+	// The ssl_dist options for Erlang distribution over TLS must exist before the
+	// StatefulSet mounts them.
+	if err := r.reconcileDistTLSConfigMap(ctx, cluster); err != nil {
+		log.Error(err, "failed to reconcile the Erlang distribution TLS ConfigMap")
+		cluster.Status.Phase = riakv1.PhaseFailed
+		if updateErr := r.Status().Update(ctx, cluster); updateErr != nil {
+			log.Error(updateErr, "failed to update cluster status")
+		}
+		return ctrl.Result{}, err
+	}
+
 	// Merge the cluster CA with spec.tls.additionalClientCAs into the trust Secret
 	// Riak mounts as ca.crt. A bad entry is reported in status.tlsStatus
 	// (trustBundleError) rather than failing the whole reconcile: the running pods
@@ -297,6 +308,11 @@ func (r *RiakClusterReconciler) reconcileStatefulSet(ctx context.Context, cluste
 			// disable it. check_crl is a hidden riak_api key.
 			corev1.EnvVar{Name: "RIAK_CONFIG_CHECK_CRL", Value: "off"},
 		)
+		if distTLSEnabled(cluster) {
+			// Erlang distribution over mutual TLS (inet_tls). ERL_AFLAGS reaches the
+			// node and the riak-admin the operator execs in the pod alike.
+			env = append(env, corev1.EnvVar{Name: "ERL_AFLAGS", Value: distTLSErlFlags})
+		}
 		extraVolumes = []corev1.Volume{tlsVolume(cluster)}
 		extraVolumeMounts = []corev1.VolumeMount{
 			{
@@ -881,6 +897,7 @@ func (r *RiakClusterReconciler) tlsStatus(ctx context.Context, cluster *riakv1.R
 	status.TrustedClientCAs, status.TrustBundleError = r.trustStatus(ctx, cluster)
 	status.InterNodeReady = ready && allNodesReady
 	status.ClientReady = status.InterNodeReady
+	status.DistributionReady = distTLSEnabled(cluster) && status.InterNodeReady
 	return status
 }
 

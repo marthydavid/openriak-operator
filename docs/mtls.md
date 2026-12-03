@@ -131,6 +131,47 @@ Kubernetes propagates the new files into the running pods' mounted volume; no
 operator action is required. Riak reads the certificate files at connection setup,
 so new connections pick up the renewed certificate automatically.
 
+## Erlang distribution over mutual TLS
+
+Riak nodes talk to each other, and `riak-admin` talks to a node, over the Erlang distribution
+protocol. By default that channel is plain TCP protected only by the cookie. Set
+`spec.tls.distribution.enabled` to run it over TLS (`-proto_dist inet_tls`) with **mutual**
+authentication: every node presents the cluster certificate and refuses a peer whose certificate
+does not chain to the cluster CA.
+
+```yaml
+spec:
+  tls:
+    enabled: true            # required
+    certManager:
+      issuerName: riak-ca-issuer
+    distribution:
+      enabled: true
+```
+
+| Object | Name | Notes |
+|--------|------|-------|
+| `ConfigMap` | `<cluster>-dist-tls` | The `ssl_dist_optfile` (`ssl_dist.conf`); owned by the RiakCluster, removed when distribution TLS is turned off |
+
+The operator projects `ssl_dist.conf` and `dist-ca.crt` into `/etc/riak/certs` next to the node
+certificate and sets `ERL_AFLAGS="-proto_dist inet_tls -ssl_dist_optfile /etc/riak/certs/ssl_dist.conf"`
+on the Riak container. `ERL_AFLAGS` reaches the node and the `riak-admin` the operator runs through
+`kubectl exec` alike, so both speak the same protocol; `vm.args` is not touched.
+
+- **Trust:** the distribution trusts `dist-ca.crt`, the cluster CA only. `spec.tls.additionalClientCAs`
+  is deliberately *not* trusted here: a user certificate from an external CA lets a client talk to
+  Riak, it must never let it join the cluster as a node.
+- **Verification:** both sides use `verify_peer`, the server also `fail_if_no_peer_cert`. Peer host
+  names are checked against the certificate's SANs, which already cover every pod FQDN
+  (`*.<cluster>-headless.<namespace>.svc.cluster.local`).
+- **Status:** `status.tlsStatus.distributionReady` is true once the certificate is issued and every
+  node is running.
+- **Enabling or disabling is an outage.** A TLS node and a plain node cannot talk to each other, so
+  the rolling update that applies the change leaves the cluster split until the last pod restarts.
+  Enable it on a new cluster, or schedule a window.
+- The certificate is read at node start; renewing it needs a restart, as for the listener TLS.
+- epmd (port 4369) still resolves node ports in clear text; it carries no data and no cookie.
+
 ## Client certificates for RiakUsers
 
 `spec.certificateRef` is required and takes **exactly one** of `issuerRef` (cert-manager) or

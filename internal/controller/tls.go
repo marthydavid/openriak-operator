@@ -17,11 +17,15 @@ limitations under the License.
 package controller
 
 import (
+	"context"
 	"fmt"
 
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 
 	riakv1 "github.com/marthydavid/openriak-operator/api/v1"
 )
@@ -38,6 +42,13 @@ const (
 	riakTLSCertFile   = "/etc/riak/certs/tls.crt"
 	riakTLSKeyFile    = "/etc/riak/certs/tls.key"
 	riakTLSCACertFile = "/etc/riak/certs/ca.crt"
+
+	// Erlang distribution over TLS (spec.tls.distribution). The CA file holds the
+	// cluster CA only, never the additional client CAs of the trust bundle.
+	distTLSConfKey    = "ssl_dist.conf"
+	distTLSCAFileName = "dist-ca.crt"
+	distTLSConfFile   = riakTLSMountPath + "/" + distTLSConfKey
+	distTLSCAFile     = riakTLSMountPath + "/" + distTLSCAFileName
 )
 
 // certificateGVK identifies the cert-manager Certificate resource the operator
@@ -156,13 +167,66 @@ func buildUserCertificate(riakUserName, namespace, riakUsername string, certRef 
 	}
 }
 
+// distTLSEnabled reports whether the Erlang distribution runs over mutual TLS.
+func distTLSEnabled(cluster *riakv1.RiakCluster) bool {
+	t := cluster.Spec.TLS
+	return t != nil && t.Enabled && t.Distribution != nil && t.Distribution.Enabled
+}
+
+// distTLSConfigMapName returns the name of the ConfigMap holding the ssl_dist options.
+func distTLSConfigMapName(clusterName string) string {
+	return clusterName + "-dist-tls"
+}
+
+// distTLSErlFlags are the Erlang VM flags that switch the distribution to TLS. They
+// go through ERL_AFLAGS, which every `erl` started in the pod honours, so the node
+// and the riak-admin tool the operator runs with kubectl exec (it joins the
+// distribution as a hidden node) use the same protocol without touching vm.args.
+const distTLSErlFlags = "-proto_dist inet_tls -ssl_dist_optfile " + distTLSConfFile
+
+// distTLSConf renders the ssl_dist_optfile: both directions present the node
+// certificate and require a valid peer certificate chaining to the cluster CA.
+func distTLSConf() string {
+	opts := fmt.Sprintf(`{cacertfile, %q},
+   {certfile, %q},
+   {keyfile, %q},
+   {verify, verify_peer},
+   {secure_renegotiate, true}`, distTLSCAFile, riakTLSCertFile, riakTLSKeyFile)
+	return fmt.Sprintf(`%% Managed by the openriak operator: Erlang distribution over mutual TLS.
+[{server, [
+   %s,
+   {fail_if_no_peer_cert, true}]},
+ {client, [
+   %s]}].
+`, opts, opts)
+}
+
+// reconcileDistTLSConfigMap creates or updates the ssl_dist options ConfigMap when
+// spec.tls.distribution is enabled, and removes it once it is turned off.
+func (r *RiakClusterReconciler) reconcileDistTLSConfigMap(ctx context.Context, cluster *riakv1.RiakCluster) error {
+	cm := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
+		Name: distTLSConfigMapName(cluster.Name), Namespace: cluster.Namespace}}
+	if !distTLSEnabled(cluster) {
+		return client.IgnoreNotFound(r.Delete(ctx, cm))
+	}
+	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, cm, func() error {
+		cm.Data = map[string]string{distTLSConfKey: distTLSConf()}
+		return controllerutil.SetControllerReference(cluster, cm, r.Scheme)
+	})
+	return err
+}
+
 // tlsVolume returns the volume mounted at riakTLSMountPath. Normally it is the
-// cert-manager Secret as is. With spec.tls.additionalClientCAs it is a projected
-// volume taking tls.crt and tls.key from that Secret and ca.crt from the
-// operator-owned trust bundle (cluster CA + additional CAs), so Riak's
-// ssl.cacertfile trusts both while the file names stay the same.
+// cert-manager Secret as is. With spec.tls.additionalClientCAs or
+// spec.tls.distribution it is a projected volume taking tls.crt and tls.key from
+// that Secret and ca.crt from the operator-owned trust bundle (cluster CA +
+// additional CAs) when there is one, so Riak's ssl.cacertfile trusts both while
+// the file names stay the same. For the distribution it also carries dist-ca.crt
+// (the cluster CA alone, so an external client CA cannot join the cluster as a
+// node) and the ssl_dist options file.
 func tlsVolume(cluster *riakv1.RiakCluster) corev1.Volume {
-	if !hasAdditionalClientCAs(cluster) {
+	dist := distTLSEnabled(cluster)
+	if !hasAdditionalClientCAs(cluster) && !dist {
 		return corev1.Volume{
 			Name: riakTLSVolumeName,
 			VolumeSource: corev1.VolumeSource{
@@ -170,24 +234,32 @@ func tlsVolume(cluster *riakv1.RiakCluster) corev1.Volume {
 			},
 		}
 	}
+	secretItems := []corev1.KeyToPath{
+		{Key: "tls.crt", Path: "tls.crt"},
+		{Key: "tls.key", Path: "tls.key"},
+	}
+	var sources []corev1.VolumeProjection
+	if hasAdditionalClientCAs(cluster) {
+		sources = append(sources, corev1.VolumeProjection{Secret: &corev1.SecretProjection{
+			LocalObjectReference: corev1.LocalObjectReference{Name: clusterTrustSecretName(cluster.Name)},
+			Items:                []corev1.KeyToPath{{Key: trustBundleKey, Path: "ca.crt"}},
+		}})
+	} else {
+		secretItems = append(secretItems, corev1.KeyToPath{Key: "ca.crt", Path: "ca.crt"})
+	}
+	if dist {
+		secretItems = append(secretItems, corev1.KeyToPath{Key: "ca.crt", Path: distTLSCAFileName})
+		sources = append(sources, corev1.VolumeProjection{ConfigMap: &corev1.ConfigMapProjection{
+			LocalObjectReference: corev1.LocalObjectReference{Name: distTLSConfigMapName(cluster.Name)},
+			Items:                []corev1.KeyToPath{{Key: distTLSConfKey, Path: distTLSConfKey}},
+		}})
+	}
+	sources = append([]corev1.VolumeProjection{{Secret: &corev1.SecretProjection{
+		LocalObjectReference: corev1.LocalObjectReference{Name: clusterTLSSecretName(cluster.Name)},
+		Items:                secretItems,
+	}}}, sources...)
 	return corev1.Volume{
-		Name: riakTLSVolumeName,
-		VolumeSource: corev1.VolumeSource{
-			Projected: &corev1.ProjectedVolumeSource{
-				Sources: []corev1.VolumeProjection{
-					{Secret: &corev1.SecretProjection{
-						LocalObjectReference: corev1.LocalObjectReference{Name: clusterTLSSecretName(cluster.Name)},
-						Items: []corev1.KeyToPath{
-							{Key: "tls.crt", Path: "tls.crt"},
-							{Key: "tls.key", Path: "tls.key"},
-						},
-					}},
-					{Secret: &corev1.SecretProjection{
-						LocalObjectReference: corev1.LocalObjectReference{Name: clusterTrustSecretName(cluster.Name)},
-						Items:                []corev1.KeyToPath{{Key: trustBundleKey, Path: "ca.crt"}},
-					}},
-				},
-			},
-		},
+		Name:         riakTLSVolumeName,
+		VolumeSource: corev1.VolumeSource{Projected: &corev1.ProjectedVolumeSource{Sources: sources}},
 	}
 }
