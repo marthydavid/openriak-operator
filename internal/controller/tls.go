@@ -202,11 +202,18 @@ func distTLSConfigMapName(clusterName string) string {
 	return clusterName + "-dist-tls"
 }
 
-// distTLSErlFlags are the Erlang VM flags that switch the distribution to TLS. They
-// go through ERL_AFLAGS, which every `erl` started in the pod honours, so the node
-// and the riak-admin tool the operator runs with kubectl exec (it joins the
-// distribution as a hidden node) use the same protocol without touching vm.args.
-const distTLSErlFlags = "-proto_dist inet_tls -ssl_dist_optfile " + distTLSConfFile
+// distTLSErlFlags are the Erlang VM flags for the distribution over TLS. They go
+// through ERL_AFLAGS, which every `erl` started in the pod honours, so the node and
+// the riak-admin the operator runs with kubectl exec (it joins the distribution as a
+// hidden node) use the same protocol without touching vm.args.
+//
+// `-riak_core enable_dist_mon false` is required: riak_core_dist_mon calls
+// inet:setopts/2 on every distribution connection to enlarge the socket buffers.
+// With inet_tls the connection is a process, not a port, so that call raises
+// function_clause, the supervisor gives up and the node stops. The monitor only
+// tunes buffers of the TCP distribution socket, which does not exist under TLS.
+const distTLSErlFlags = "-proto_dist inet_tls -ssl_dist_optfile " + distTLSConfFile +
+	" -riak_core enable_dist_mon false"
 
 // distTLSConf renders the ssl_dist_optfile: both directions present the node
 // certificate and require a valid peer certificate chaining to the cluster CA.
