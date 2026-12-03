@@ -161,9 +161,14 @@ on the Riak container. `ERL_AFLAGS` reaches the node and the `riak-admin` the op
 - **Trust:** the distribution trusts `dist-ca.crt`, the cluster CA only. `spec.tls.additionalClientCAs`
   is deliberately *not* trusted here: a user certificate from an external CA lets a client talk to
   Riak, it must never let it join the cluster as a node.
-- **Verification:** both sides use `verify_peer`, the server also `fail_if_no_peer_cert`. Peer host
-  names are checked against the certificate's SANs, which already cover every pod FQDN
-  (`*.<cluster>-headless.<namespace>.svc.cluster.local`).
+- **Verification:** both sides use `verify_peer`, the server also `fail_if_no_peer_cert`. The
+  distribution client also checks the peer's host name (the FQDN in its Erlang node name, which it
+  always sends as the SNI name) against the certificate. OTP 24, the Erlang of the Riak 3.0 and 3.2
+  images, matches those names literally and ignores wildcard SANs, so with distribution TLS on the
+  operator adds one explicit SAN per pod (`<cluster>-<n>.<cluster>-headless.<ns>.svc.cluster.local`,
+  for `spec.size` pods) next to the wildcard, and keeps the Certificate's `dnsNames` in step when you
+  scale. The Certificate is updated before the StatefulSet scales; a new pod that still started with
+  the old certificate fails its readiness check and restarts onto the new one.
 - **Status:** `status.tlsStatus.distributionReady` is true once the certificate is issued and every
   node is running.
 - **Enabling or disabling is an outage.** A TLS node and a plain node cannot talk to each other, so
