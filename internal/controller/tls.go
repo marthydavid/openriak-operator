@@ -118,8 +118,9 @@ func buildClusterCertificate(cluster *riakv1.RiakCluster) *unstructured.Unstruct
 		issuerKind = "Issuer"
 	}
 
-	dnsNames := make([]interface{}, 0)
-	for _, n := range clusterDNSNames(cluster) {
+	names := clusterDNSNames(cluster)
+	dnsNames := make([]interface{}, 0, len(names))
+	for _, n := range names {
 		dnsNames = append(dnsNames, n)
 	}
 
