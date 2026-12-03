@@ -850,6 +850,48 @@ var _ = Describe("RiakCluster Controller", func() {
 			Expect(foundHTTPSPort).To(BeTrue(), "expected https container port 8443")
 		})
 
+		It("sets ERL_AFLAGS and mounts the ssl_dist options only when distribution TLS is enabled", func() {
+			cluster := &riakv1.RiakCluster{
+				ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: ns},
+				Spec: riakv1.RiakClusterSpec{
+					Size: 1, Image: "basho/riak-kv:latest",
+					TLS: &riakv1.TLSConfig{
+						Enabled:      true,
+						CertManager:  &riakv1.CertManagerConfig{IssuerName: "i"},
+						Distribution: &riakv1.DistributionTLS{Enabled: true},
+					},
+				},
+			}
+			Expect(k8sClient.Create(ctx, cluster)).To(Succeed())
+
+			r := &RiakClusterReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}
+			Expect(r.reconcileDistTLSConfigMap(ctx, cluster)).To(Succeed())
+			Expect(r.reconcileStatefulSet(ctx, cluster)).To(Succeed())
+
+			cm := &corev1.ConfigMap{}
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: distTLSConfigMapName(clusterName), Namespace: ns}, cm)).To(Succeed())
+			Expect(cm.Data[distTLSConfKey]).To(ContainSubstring("verify_peer"))
+
+			sts := &appsv1.StatefulSet{}
+			Expect(k8sClient.Get(ctx, nn, sts)).To(Succeed())
+			envMap := map[string]string{}
+			for _, e := range sts.Spec.Template.Spec.Containers[0].Env {
+				envMap[e.Name] = e.Value
+			}
+			Expect(envMap["ERL_AFLAGS"]).To(Equal(distTLSErlFlags))
+
+			By("turning it off removes the ConfigMap and the flags")
+			cluster.Spec.TLS.Distribution = nil
+			Expect(r.reconcileDistTLSConfigMap(ctx, cluster)).To(Succeed())
+			err := k8sClient.Get(ctx, types.NamespacedName{Name: distTLSConfigMapName(clusterName), Namespace: ns}, cm)
+			Expect(errors.IsNotFound(err)).To(BeTrue())
+			Expect(r.reconcileStatefulSet(ctx, cluster)).To(Succeed())
+			Expect(k8sClient.Get(ctx, nn, sts)).To(Succeed())
+			for _, e := range sts.Spec.Template.Spec.Containers[0].Env {
+				Expect(e.Name).NotTo(Equal("ERL_AFLAGS"))
+			}
+		})
+
 		It("does not add TLS volume or SSL env vars when TLS is nil", func() {
 			cluster := &riakv1.RiakCluster{
 				ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: ns},

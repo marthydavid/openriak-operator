@@ -627,10 +627,25 @@ spec:
                         description: IssuerName is the cert-manager issuer to use.
                         type: string
                     type: object
+                  distribution:
+                    description: |-
+                      Distribution secures the Erlang distribution channel (the node-to-node
+                      protocol Riak uses for clustering, handoff and riak-admin) with mutual TLS.
+                    properties:
+                      enabled:
+                        description: |-
+                          Enabled switches the Erlang distribution to TLS with mutual authentication.
+                          Requires spec.tls.enabled.
+                        type: boolean
+                    type: object
                   enabled:
                     description: Enabled specifies if TLS should be used.
                     type: boolean
                 type: object
+                x-kubernetes-validations:
+                - message: spec.tls.distribution.enabled requires spec.tls.enabled
+                  rule: '!has(self.distribution) || !self.distribution.enabled ||
+                    self.enabled'
             required:
             - size
             type: object
@@ -977,6 +992,11 @@ spec:
                     description: |-
                       ClientReady indicates if client TLS is ready. Riak serves client and
                       inter-node TLS from the same certificate, so the two become ready together.
+                    type: boolean
+                  distributionReady:
+                    description: |-
+                      DistributionReady indicates that Erlang distribution runs over mutual TLS on
+                      every node (spec.tls.distribution.enabled, certificate issued, all nodes up).
                     type: boolean
                   enabled:
                     description: Enabled indicates if TLS is enabled.

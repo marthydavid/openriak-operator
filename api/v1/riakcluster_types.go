@@ -216,9 +216,15 @@ type MetricsConfigSource struct {
 	ConfigMapKeyRef corev1.ConfigMapKeySelector `json:"configMapKeyRef"`
 }
 
+// +kubebuilder:validation:XValidation:rule="!has(self.distribution) || !self.distribution.enabled || self.enabled",message="spec.tls.distribution.enabled requires spec.tls.enabled"
 type TLSConfig struct {
 	// Enabled specifies if TLS should be used.
 	Enabled bool `json:"enabled,omitempty"`
+
+	// Distribution secures the Erlang distribution channel (the node-to-node
+	// protocol Riak uses for clustering, handoff and riak-admin) with mutual TLS.
+	// +optional
+	Distribution *DistributionTLS `json:"distribution,omitempty"`
 
 	// CertManager enables cert-manager integration.
 	CertManager *CertManagerConfig `json:"certManager,omitempty"`
@@ -230,6 +236,21 @@ type TLSConfig struct {
 	// Secret <cluster>-tls-trust, which Riak uses as its ssl.cacertfile.
 	// +optional
 	AdditionalClientCAs []TrustedCASource `json:"additionalClientCAs,omitempty"`
+}
+
+// DistributionTLS configures Erlang distribution over TLS (-proto_dist inet_tls).
+// Every node presents the cluster certificate and verifies its peer's certificate
+// against the cluster CA only: spec.tls.additionalClientCAs is deliberately NOT
+// trusted here, because a client certificate from an external CA must never be
+// enough to join the cluster as a node.
+//
+// Turning this on or off changes the protocol every node speaks, so nodes of the
+// two kinds cannot talk to each other: the rolling update that applies the change
+// leaves the cluster split until it completes. Plan it as a short outage.
+type DistributionTLS struct {
+	// Enabled switches the Erlang distribution to TLS with mutual authentication.
+	// Requires spec.tls.enabled.
+	Enabled bool `json:"enabled,omitempty"`
 }
 
 // TrustedCASource references a Secret or ConfigMap key holding one or more PEM
@@ -332,6 +353,10 @@ type TLSStatus struct {
 	// TrustedClientCAs is the number of distinct CA certificates Riak trusts for
 	// client certificates (the cluster CA plus spec.tls.additionalClientCAs).
 	TrustedClientCAs int32 `json:"trustedClientCAs,omitempty"`
+
+	// DistributionReady indicates that Erlang distribution runs over mutual TLS on
+	// every node (spec.tls.distribution.enabled, certificate issued, all nodes up).
+	DistributionReady bool `json:"distributionReady,omitempty"`
 
 	// TrustBundleError explains why the trust bundle could not be built from
 	// spec.tls.additionalClientCAs (missing Secret/ConfigMap/key, no PEM CA).

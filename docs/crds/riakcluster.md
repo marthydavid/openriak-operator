@@ -76,6 +76,7 @@ spec:
 | `tls.certManager.issuerName` | string | — | cert-manager Issuer/ClusterIssuer name |
 | `tls.certManager.issuerKind` | string | `Issuer` | `Issuer` or `ClusterIssuer` |
 | `tls.additionalClientCAs[]` | `{secretRef \| configMapRef: {name, key}}` | — | Extra CAs Riak trusts for client certificates (external CA users). See [External CA](../mtls.md#client-certificates-from-an-external-ca) |
+| `tls.distribution.enabled` | bool | `false` | Run the Erlang distribution (node-to-node, `riak-admin`) over mutual TLS (`inet_tls`), trusting the cluster CA only. Requires `tls.enabled`; changing it restarts every node into a split cluster. See [Erlang distribution](../mtls.md#erlang-distribution-over-mutual-tls) |
 | `monitoring.enabled` | bool | `false` | Add a Prometheus exporter sidecar (and a scrape object, see `scrapeKind`) |
 | `monitoring.exporterImage` | string | operator default | Override the json_exporter image |
 | `monitoring.scrapeKind` | enum | `PodMonitor` | Prometheus Operator object the operator creates: `PodMonitor`, `ServiceMonitor` or `None` (bring your own) |
