@@ -45,6 +45,7 @@ const (
 
 	// Erlang distribution over TLS (spec.tls.distribution). The CA file holds the
 	// cluster CA only, never the additional client CAs of the trust bundle.
+	caCertSecretKey   = "ca.crt"
 	distTLSConfKey    = "ssl_dist.conf"
 	distTLSCAFileName = "dist-ca.crt"
 	distTLSConfFile   = riakTLSMountPath + "/" + distTLSConfKey
@@ -242,13 +243,13 @@ func tlsVolume(cluster *riakv1.RiakCluster) corev1.Volume {
 	if hasAdditionalClientCAs(cluster) {
 		sources = append(sources, corev1.VolumeProjection{Secret: &corev1.SecretProjection{
 			LocalObjectReference: corev1.LocalObjectReference{Name: clusterTrustSecretName(cluster.Name)},
-			Items:                []corev1.KeyToPath{{Key: trustBundleKey, Path: "ca.crt"}},
+			Items:                []corev1.KeyToPath{{Key: trustBundleKey, Path: caCertSecretKey}},
 		}})
 	} else {
-		secretItems = append(secretItems, corev1.KeyToPath{Key: "ca.crt", Path: "ca.crt"})
+		secretItems = append(secretItems, corev1.KeyToPath{Key: caCertSecretKey, Path: caCertSecretKey})
 	}
 	if dist {
-		secretItems = append(secretItems, corev1.KeyToPath{Key: "ca.crt", Path: distTLSCAFileName})
+		secretItems = append(secretItems, corev1.KeyToPath{Key: caCertSecretKey, Path: distTLSCAFileName})
 		sources = append(sources, corev1.VolumeProjection{ConfigMap: &corev1.ConfigMapProjection{
 			LocalObjectReference: corev1.LocalObjectReference{Name: distTLSConfigMapName(cluster.Name)},
 			Items:                []corev1.KeyToPath{{Key: distTLSConfKey, Path: distTLSConfKey}},
