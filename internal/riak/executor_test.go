@@ -775,3 +775,103 @@ func TestTransfersIdle_runsRiakAdminTransfers(t *testing.T) {
 		t.Errorf("an exec failure must be an error and not idle, got idle=%v err=%v", idle, err)
 	}
 }
+
+// Riak 3.0.16 (OTP 22) answers a failed riak-admin command with exit status 1
+// and the reply on stdout, where 3.2 exits 0 (issue #119). Captured from a
+// 3.0.16 node.
+func exit1(stdout string) func(context.Context, string, ...string) (string, error) {
+	return func(context.Context, string, ...string) (string, error) {
+		return stdout, errors.New("exit status 1: command terminated with exit code 1\n")
+	}
+}
+
+func TestExecuteRiakAdmin_nonZeroExitKeepsReply(t *testing.T) {
+	e := newTestExecutor(exit1("This name is already in use"))
+	out, err := e.ExecuteRiakAdmin(context.Background(), "ns", "pod", "riak", "security", "add-user", "alice")
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if out != "This name is already in use" {
+		t.Errorf("expected the reply as output, got %q", out)
+	}
+	if !strings.Contains(err.Error(), "security add-user") || !strings.Contains(err.Error(), "already in use") {
+		t.Errorf("expected the subcommand and the reply in the error, got: %v", err)
+	}
+}
+
+func TestCreateUserForCert_existingUserIsOK_riak30(t *testing.T) {
+	e := newTestExecutor(exit1("This name is already in use"))
+	if err := e.CreateUserForCert(context.Background(), "ns", "pod", "riak", "alice"); err != nil {
+		t.Fatalf("an existing user must not be an error on 3.0: %v", err)
+	}
+}
+
+func TestDeleteUser_unknownUserIsOK_riak30(t *testing.T) {
+	e := newTestExecutor(exit1("User not recognized: alice"))
+	if err := e.DeleteUser(context.Background(), "ns", "pod", "riak", "alice"); err != nil {
+		t.Fatalf("deleting an unknown user must succeed on 3.0: %v", err)
+	}
+}
+
+func TestGrantPermissions_unknownUserFails_riak30(t *testing.T) {
+	e := newTestExecutor(exit1("Name(s) not recognized: alice"))
+	err := e.GrantPermissions(context.Background(), "ns", "pod", "riak", "alice", "any", "", []string{"read"})
+	if err == nil || !strings.Contains(err.Error(), "not recognized") {
+		t.Fatalf("expected the reply in the error, got: %v", err)
+	}
+}
+
+// bucketTypeRunner30 is bucketTypeRunner for 3.0: a reply listed in fail comes with exit status 1.
+func bucketTypeRunner30(outputs map[string]string, fail map[string]bool, ran *[]string) func(context.Context, string, ...string) (string, error) {
+	return func(_ context.Context, _ string, args ...string) (string, error) {
+		for i, a := range args {
+			if a == "bucket-type" && i+1 < len(args) {
+				sub := args[i+1]
+				*ran = append(*ran, sub)
+				if fail[sub] {
+					return outputs[sub], errors.New("exit status 1: command terminated with exit code 1\n")
+				}
+				return outputs[sub], nil
+			}
+		}
+		return "", nil
+	}
+}
+
+func TestCreateBucket_updatesAnActiveType_riak30(t *testing.T) {
+	var ran []string
+	e := newTestExecutor(bucketTypeRunner30(map[string]string{
+		cmdCreate: "Error creating bucket type t1:\nalready_active", cmdUpdate: "t1 updated"},
+		map[string]bool{cmdCreate: true}, &ran))
+
+	if err := e.CreateBucket(context.Background(), "ns", "pod", "riak", "t1", "", map[string]string{"n_val": "2"}); err != nil {
+		t.Fatalf("expected the existing type to be updated, got: %v", err)
+	}
+	if strings.Join(ran, ",") != cmdCreate+","+cmdUpdate {
+		t.Errorf("expected create then update, got %v", ran)
+	}
+}
+
+func TestCreateBucket_defaultTypeUpdateRefused_riak30(t *testing.T) {
+	var ran []string
+	e := newTestExecutor(bucketTypeRunner30(map[string]string{
+		cmdCreate: "Error creating bucket type default:\ndefault_type",
+		cmdUpdate: "Error updating bucket type default:\nno_default_update"},
+		map[string]bool{cmdCreate: true, cmdUpdate: true}, &ran))
+
+	err := e.CreateBucket(context.Background(), "ns", "pod", "riak", "default", "", map[string]string{"n_val": "2"})
+	if err == nil || !strings.Contains(err.Error(), "no_default_update") || !strings.Contains(err.Error(), "named bucket type") {
+		t.Fatalf("expected an explanatory no_default_update error, got: %v", err)
+	}
+}
+
+func TestParseTransfersIdle_riak30(t *testing.T) {
+	// Captured from an idle Riak 3.0.16 node: no trailing "ok".
+	if !parseTransfersIdle("No transfers active\n\nActive Transfers:\n") {
+		t.Error("idle 3.0.16 output must count as idle")
+	}
+	busy := "'riak@n2' waiting to handoff 83 partitions\n'riak@n1' waiting to handoff 76 partitions\n\nActive Transfers:\n"
+	if parseTransfersIdle(busy) {
+		t.Error("3.0.16 output with waiting handoffs must count as busy")
+	}
+}

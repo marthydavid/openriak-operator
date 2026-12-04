@@ -1,5 +1,19 @@
 # Release notes
 
+## Unreleased
+
+### Fixes
+
+- **Changing a `RiakUser` or `RiakBucket` failed on Riak 3.0** ([#119](https://github.com/marthydavid/openriak-operator/issues/119)).
+  On 3.0 `riak-admin` exits 1 when a command fails and prints Riak's reply on stdout (3.2 exits 0), and the
+  operator dropped that reply. Re-running `security add-user` for an existing user or `bucket-type create`
+  for an active type then failed instead of being recognised as "already there", so any edit of an existing
+  user's grants or a bucket's properties left it `Failed`. The reply is now kept whatever the exit status,
+  and 3.0's wording (`This name is already in use`, `User not recognized`) is understood. Errors from
+  `riak-admin` now include Riak's reply instead of only `exit status 1`.
+- On Riak 3.0 the built-in `default` bucket type cannot be changed (`no_default_update`); a `RiakBucket` that
+  sets properties on it now fails with a message saying so. Use a named bucket type.
+
 ## Operator 1.2.0 / chart 1.2.0
 
 Rolling updates now wait for Riak's data transfers, the pod termination grace period is longer, and the

@@ -163,8 +163,8 @@ certificate and sets `ERL_AFLAGS="-proto_dist inet_tls -ssl_dist_optfile /etc/ri
   Riak, it must never let it join the cluster as a node.
 - **Verification:** both sides use `verify_peer`, the server also `fail_if_no_peer_cert`. The
   distribution client also checks the peer's host name (the FQDN in its Erlang node name, which it
-  always sends as the SNI name) against the certificate. OTP 24, the Erlang of the Riak 3.0 and 3.2
-  images, matches those names literally and ignores wildcard SANs, so with distribution TLS on the
+  always sends as the SNI name) against the certificate. OTP 22 and OTP 24, the Erlang of the Riak 3.0
+  and 3.2 images, match those names literally and ignores wildcard SANs, so with distribution TLS on the
   operator adds one explicit SAN per pod (`<cluster>-<n>.<cluster>-headless.<ns>.svc.cluster.local`,
   for `spec.size` pods) next to the wildcard, and keeps the Certificate's `dnsNames` in step when you
   scale. The Certificate is updated before the StatefulSet scales; a new pod that still started with
