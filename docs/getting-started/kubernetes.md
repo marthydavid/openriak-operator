@@ -47,7 +47,7 @@ kubectl get crd | grep riak.openriak.io
 
 ```bash
 make install                                   # CRDs
-make deploy IMG=ghcr.io/marthydavid/openriak-operator:1.2.0
+make deploy IMG=ghcr.io/marthydavid/openriak-operator:1.2.1
 ```
 
 ## Next
