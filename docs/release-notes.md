@@ -1,6 +1,10 @@
 # Release notes
 
-## Unreleased
+## Operator 1.2.1 / chart 1.2.1
+
+Fixes editing users and buckets on Riak 3.0. No CRD or chart template changes, and no pod template change, so
+existing clusters do not restart on upgrade. Verified on OKD 4.22 with the `3.0.16` and `3.2.6` operand images,
+both with distribution TLS on.
 
 ### Fixes
 
