@@ -39,7 +39,9 @@ func runShellCommand(ctx context.Context, name string, args ...string) (string, 
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("%w: %s", err, stderr.String())
+		// Keep stdout: riak-admin before 3.2 exits non-zero on a failed command
+		// and prints the node's reply (e.g. "This name is already in use") there.
+		return strings.TrimSpace(stdout.String()), fmt.Errorf("%w: %s", err, stderr.String())
 	}
 	return strings.TrimSpace(stdout.String()), nil
 }
@@ -69,6 +71,18 @@ func (e *Executor) ExecuteRiakAdmin(ctx context.Context, namespace, podName, con
 
 	out, err := e.runnerFn(ctx, "kubectl", cmdArgs...)
 	if err != nil {
+		// riak-admin 3.2 exits 0 on a failed command and prints the reply; older
+		// releases (3.0.x) exit 1 with the same kind of reply on stdout. Carry the
+		// reply in the error either way, so idempotent callers can recognise
+		// "already exists" / "unknown user" whatever the exit status, and so the
+		// error says what Riak answered rather than only "exit status 1".
+		if out != "" {
+			// Riak answered; as for the exit-0 replies below, idempotent callers
+			// expect some of these, and callers that fail on them log it.
+			e.log.V(1).Info("riak-admin reported an error", "pod", podName, "args", args, "reply", compactOutput(out))
+			return out, fmt.Errorf("riak-admin %s failed: %w: %s",
+				strings.Join(subcommand(args), " "), err, compactOutput(out))
+		}
 		e.log.Error(err, "riak-admin command failed", "pod", podName, "args", args)
 		return "", fmt.Errorf("riak-admin failed: %w", err)
 	}
@@ -294,6 +308,11 @@ func (e *Executor) CreateBucket(ctx context.Context, namespace, podName, contain
 			return nil
 		}
 		_, err = e.ExecuteRiakAdmin(ctx, namespace, podName, containerName, "bucket-type", "update", bucketType, string(propsJSON))
+		if err != nil && strings.Contains(err.Error(), "no_default_update") {
+			// Riak 3.0 refuses any change to the built-in default type.
+			return fmt.Errorf("this Riak version does not allow changing the properties of the %q bucket type "+
+				"(no_default_update); use a named bucket type: %w", bucketType, err)
+		}
 		return err
 	default:
 		return err
@@ -307,7 +326,7 @@ func (e *Executor) CreateUserForCert(ctx context.Context, namespace, podName, co
 	// Security must already be enabled on the cluster (see EnableSecurity); it is
 	// enabled once per cluster rather than here, per user.
 	_, err := e.ExecuteRiakAdmin(ctx, namespace, podName, containerName, "security", "add-user", username)
-	if err != nil && strings.Contains(err.Error(), "role_exists") {
+	if err != nil && userExists(err) {
 		return nil // reconciles re-run this; an existing user is the goal
 	}
 	return err
@@ -407,10 +426,24 @@ func (e *Executor) RevokePermissions(ctx context.Context, namespace, podName, co
 // Riak does not know is already deleted.
 func (e *Executor) DeleteUser(ctx context.Context, namespace, podName, containerName, username string) error {
 	_, err := e.ExecuteRiakAdmin(ctx, namespace, podName, containerName, "security", "del-user", username)
-	if err != nil && strings.Contains(err.Error(), "unknown_user") {
+	if err != nil && userUnknown(err) {
 		return nil
 	}
 	return err
+}
+
+// userExists recognises riak-admin's reply to add-user for a name that exists:
+// "{error,role_exists}" (3.2) or only "This name is already in use" (3.0).
+func userExists(err error) bool {
+	s := err.Error()
+	return strings.Contains(s, "role_exists") || strings.Contains(s, "This name is already in use")
+}
+
+// userUnknown recognises riak-admin's reply to del-user for a name Riak does not
+// know: "{error,{unknown_user,...}}" (3.2) or only "User not recognized: <name>" (3.0).
+func userUnknown(err error) bool {
+	s := err.Error()
+	return strings.Contains(s, "unknown_user") || strings.Contains(s, "User not recognized")
 }
 
 // grantTarget resolves the `on ...` target of a grant. A "bucket" resource with an
