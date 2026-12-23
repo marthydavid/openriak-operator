@@ -73,6 +73,7 @@ type RiakClusterReconciler struct {
 // +kubebuilder:rbac:groups=riak.openriak.io,resources=riakbuckets,verbs=get;list;watch
 // +kubebuilder:rbac:groups=riak.openriak.io,resources=riakusers,verbs=get;list;watch
 // +kubebuilder:rbac:groups=apps,resources=statefulsets,verbs=get;list;watch;create;update;patch;delete
+// +kubebuilder:rbac:groups=networking.k8s.io,resources=networkpolicies,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=policy,resources=poddisruptionbudgets,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=core,resources=services,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=core,resources=configmaps,verbs=get;list;watch;create;update;patch;delete
@@ -172,6 +173,12 @@ func (r *RiakClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	// A PodDisruptionBudget keeps node drains from taking two Riak nodes down at once.
 	if err := r.reconcilePodDisruptionBudget(ctx, cluster); err != nil {
 		log.Error(err, "failed to reconcile PodDisruptionBudget")
+		return ctrl.Result{}, err
+	}
+
+	// Only the cluster's own pods may reach the node-to-node ports (see isolation.go).
+	if err := r.reconcileNetworkPolicy(ctx, cluster); err != nil {
+		log.Error(err, "failed to reconcile NetworkPolicy")
 		return ctrl.Result{}, err
 	}
 
@@ -289,6 +296,14 @@ func (r *RiakClusterReconciler) reconcileStatefulSet(ctx context.Context, cluste
 			Name:  "RIAK_CLUSTER_NAME",
 			Value: cluster.Name,
 		},
+	}
+
+	cookie, err := r.reconcileErlangCookie(ctx, cluster)
+	if err != nil {
+		return err
+	}
+	if cookie != nil {
+		env = append(env, *cookie)
 	}
 
 	// Pass riak.conf keys through the entrypoint's RIAK_CONFIG_* scheme: dots
@@ -442,7 +457,7 @@ func (r *RiakClusterReconciler) reconcileStatefulSet(ctx context.Context, cluste
 		return getErr
 	}
 
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, sts, func() error {
+	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, sts, func() error {
 		// sts holds the live object here; capture what the rollout needs before the spec is
 		// replaced below.
 		partition := stsPartition(sts, cluster.Spec.Size)

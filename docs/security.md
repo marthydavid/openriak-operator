@@ -44,8 +44,51 @@ include `/erase` and `/reap`, which delete objects. They work only while Tictac 
 (`tictacaae_active = active`, off by default). Riak 3.4 asks for a valid user, but any user will do: it
 checks no grants there.
 
-If you cannot upgrade yet, let only trusted clients reach ports 8087, 8098 and 8443, and only the
-cluster's own pods reach 8099, 4369 and the Erlang distribution ports.
+If you cannot upgrade yet, restrict who can connect, see below. The default already closes the handoff port,
+which takes care of CVE-2026-77861 and CVE-2026-123636 for everyone outside the cluster's own pods.
+
+## Network isolation
+
+The operator creates a `NetworkPolicy` for every `RiakCluster`:
+
+| Ports | Who can connect |
+|---|---|
+| 4369 (epmd), Erlang distribution, 8099 (handoff), everything else | only the cluster's own Riak pods |
+| 8087 (protobuf), 8098 (HTTP), 8443 (HTTPS) | everyone, or `spec.networkPolicy.clientsFrom` |
+| 7979 (metrics exporter) | everyone, or `spec.networkPolicy.metricsFrom` |
+
+Name your clients where you can. It is the only protection against flaws Riak exposes before login:
+
+```yaml
+spec:
+  networkPolicy:
+    clientsFrom:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: shop
+    metricsFrom:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: monitoring
+```
+
+Set both. The exporter fetches any URL its caller names, so an open port 7979 leads to the node's HTTP port.
+
+- It works only if your network plugin enforces NetworkPolicies (OVN-Kubernetes, Calico, Cilium and kind do;
+  plain flannel does not).
+- NetworkPolicies add up. For legacy `riak_repl` replication between clusters, add your own policy that
+  opens port 9080 on the pods labelled `app: riak, cluster: <name>`.
+- `spec.networkPolicy.enabled: false` removes it.
+
+## Erlang cookie
+
+Whoever reaches a node's distribution port and knows its cookie controls the node completely. The image's
+default cookie is `riak`, the same everywhere. The operator now gives each **new** cluster a random cookie in
+the Secret `<cluster>-erlang-cookie`. Keep that Secret: if it is lost while the cluster runs, the operator stops
+changing the pods and says so, because nodes with different cookies cannot talk to each other.
+
+**Existing clusters keep the cookie they have**, for the same reason; the NetworkPolicy is what protects them.
+A cluster that sets `distributed_cookie` in `spec.riakConfig` keeps using that value.
 
 ## Erlang/OTP: no Riak release runs on a supported version
 
@@ -58,7 +101,8 @@ included. The ones that matter most here:
 | CVE-2026-75538, CVE-2026-128875 | A client that can connect to a port using length-prefixed packets can corrupt memory and crash the node, before any login. |
 | CVE-2026-124286, CVE-2026-89422 | A TLS *client* can accept a server that did not prove its identity. Riak nodes are TLS clients of each other with `spec.tls.distribution`; an attacker needs a position between them. |
 
-No image can fix these today, so network isolation is part of running Riak safely, not an extra.
+No image can fix these today, so [network isolation](#network-isolation) is part of running Riak safely, not an
+extra.
 
 ## Why 3.4.2 is compiled from source
 

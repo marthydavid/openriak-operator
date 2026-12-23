@@ -248,6 +248,9 @@ jobs:
             -mutate -delete-users-every 2 \
             -timeout 15m -verify-timeout 5m -keep
 
+      - name: Check that outsiders reach only the client ports
+        run: hack/e2e-isolation.sh scale-test scale-c000 "$RIAK_IMG"
+
       - name: Collect diagnostics
         if: failure()
         run: |
