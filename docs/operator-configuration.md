@@ -122,6 +122,13 @@ supported: the scrape object is skipped, and Prometheus can scrape the exporter 
 `http://<pod>:7979/probe?module=riak&target=http://127.0.0.1:8098/stats` (the exporter's own
 `/metrics` path serves only json_exporter's internal metrics, not Riak's).
 
+!!! warning "Riak 3.4: no metrics once Riak security is on"
+    Creating the first `RiakUser` turns Riak security on, and from then on Riak 3.4 refuses `/stats` over
+    plain HTTP. The exporter answers 503 and the `riak_*` series stop. Riak 3.0 and 3.2 are not affected.
+    Upstream's `permit_insecure_http_ops: enabled` in `spec.riakConfig` brings the metrics back, but it also
+    opens Riak's AAE fold endpoints, which can delete data, to anyone who can reach port 8098 or 7979.
+    Use it only when a NetworkPolicy limits both ports to trusted clients.
+
 ```yaml
 apiVersion: riak.openriak.io/v1
 kind: RiakCluster
