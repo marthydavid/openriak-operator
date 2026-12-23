@@ -66,3 +66,7 @@ Upstream tagged 3.4.2 on 18 December 2026, but its package site has no 3.4.2 RPM
 builds the RPM from the upstream commit with upstream's own `make package`, on OTP 26.2.5.21, natively for
 amd64 and arm64. Inputs upstream follows by branch are pinned in `pins.txt`. This also gives Riak 3.4 its
 first generic arm64 image: upstream's arm64 RPMs need a Graviton3 CPU.
+
+The build carries one patch, in `images/riak/source/patches`: released 3.4.2 refuses to create a bucket type
+without a data type ([riak_kv issue 214](https://github.com/OpenRiak/riak_kv/issues/214)), so with an unpatched
+3.4.2 every plain `RiakBucket` fails with `invalid data type`.
