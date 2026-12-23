@@ -234,7 +234,7 @@ func (r *RiakClusterReconciler) clusterSettled(ctx context.Context, cluster *ria
 
 	executor := r.Executor
 	if executor == nil {
-		executor = riak.NewExecutor(log.FromContext(ctx))
+		executor = riak.NewExecutor(log.FromContext(ctx), r.RESTConfig)
 	}
 	members, err := executor.MemberStatus(ctx, cluster.Namespace, probe, "riak")
 	if err != nil {

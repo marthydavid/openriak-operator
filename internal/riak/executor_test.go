@@ -48,35 +48,6 @@ func newTestExecutor(runner func(context.Context, string, ...string) (string, er
 	return NewExecutorWithRunner(logr.Discard(), runner)
 }
 
-// ---------- NewExecutor / runShellCommand ----------
-
-func TestNewExecutor_setsRunner(t *testing.T) {
-	e := NewExecutor(logr.Discard())
-	if e == nil {
-		t.Fatal("expected non-nil executor")
-	}
-	if e.runnerFn == nil {
-		t.Fatal("expected runnerFn to be set")
-	}
-}
-
-func TestRunShellCommand_success(t *testing.T) {
-	out, err := runShellCommand(context.Background(), "echo", "hello")
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if out != "hello" {
-		t.Errorf("expected 'hello', got %q", out)
-	}
-}
-
-func TestRunShellCommand_failure(t *testing.T) {
-	_, err := runShellCommand(context.Background(), "false")
-	if err == nil {
-		t.Fatal("expected non-zero exit error, got nil")
-	}
-}
-
 // ---------- ExecuteRiakAdmin ----------
 
 func TestExecuteRiakAdmin_buildsCorrectArgs(t *testing.T) {

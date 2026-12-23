@@ -33,6 +33,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller"
@@ -58,7 +59,9 @@ type RiakClusterReconciler struct {
 	client.Client
 	Scheme       *runtime.Scheme
 	DefaultImage string         // fallback image when spec.image is empty; defaults to defaultRiakImage
-	Executor     *riak.Executor // if nil, a real executor is created per reconcile
+	Executor     *riak.Executor // if nil, one using RESTConfig is created per reconcile
+	// RESTConfig is the API server connection used to exec riak-admin in the Riak pods.
+	RESTConfig *rest.Config
 	// APIReader reads Secrets and ConfigMaps uncached (a cached Get would start an
 	// informer over every Secret in the cluster); nil falls back to Client.
 	APIReader client.Reader
@@ -76,7 +79,7 @@ type RiakClusterReconciler struct {
 // +kubebuilder:rbac:groups=core,resources=pods,verbs=get;list;watch
 // +kubebuilder:rbac:groups=core,resources=secrets,verbs=get;create;update
 // +kubebuilder:rbac:groups=core,resources=persistentvolumeclaims,verbs=get;list;watch
-// +kubebuilder:rbac:groups=core,resources=pods/exec,verbs=create
+// +kubebuilder:rbac:groups=core,resources=pods/exec,verbs=get;create
 // +kubebuilder:rbac:groups=cert-manager.io,resources=certificates,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=monitoring.coreos.com,resources=servicemonitors,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=monitoring.coreos.com,resources=podmonitors,verbs=get;list;watch;create;update;patch;delete
@@ -823,7 +826,7 @@ func (r *RiakClusterReconciler) updateClusterStatus(ctx context.Context, cluster
 		}
 		executor := r.Executor
 		if executor == nil {
-			executor = riak.NewExecutor(log.FromContext(ctx))
+			executor = riak.NewExecutor(log.FromContext(ctx), r.RESTConfig)
 		}
 		var err error
 		formed, err = riak.NewManager(executor, r.Client, log.FromContext(ctx)).ReconcileMembership(ctx, cluster, podNames)

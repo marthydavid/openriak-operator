@@ -1,61 +1,46 @@
 package riak
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"os/exec"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/go-logr/logr"
+	"k8s.io/client-go/rest"
 )
 
-// Executor handles shell command execution to Riak nodes.
+// Executor runs riak-admin commands on Riak nodes.
 type Executor struct {
-	log      logr.Logger
-	runnerFn func(ctx context.Context, name string, args ...string) (string, error)
+	log  logr.Logger
+	exec podExecFunc
 }
 
-// NewExecutor creates a new Riak command executor.
-func NewExecutor(log logr.Logger) *Executor {
-	e := &Executor{log: log}
-	e.runnerFn = runShellCommand
-	return e
+// NewExecutor creates an Executor that execs into the Riak pods through the API server cfg
+// points at. With a nil cfg every command fails.
+func NewExecutor(log logr.Logger, cfg *rest.Config) *Executor {
+	return &Executor{log: log, exec: podExec(log, cfg)}
 }
 
-// NewExecutorWithRunner creates an Executor using a custom command runner.
-// Useful for integration testing and environments with a non-standard kubectl.
+// NewExecutorWithRunner creates an Executor whose commands go to runner as the equivalent
+// `kubectl exec` command line, for tests that record or fake them.
 func NewExecutorWithRunner(log logr.Logger, runner func(context.Context, string, ...string) (string, error)) *Executor {
-	return &Executor{log: log, runnerFn: runner}
-}
-
-// runShellCommand is the default runner that invokes the real binary.
-func runShellCommand(ctx context.Context, name string, args ...string) (string, error) {
-	var stdout, stderr bytes.Buffer
-	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		// Keep stdout: riak-admin before 3.2 exits non-zero on a failed command
-		// and prints the node's reply (e.g. "This name is already in use") there.
-		return strings.TrimSpace(stdout.String()), fmt.Errorf("%w: %s", err, stderr.String())
+	return &Executor{
+		log: log,
+		exec: func(ctx context.Context, namespace, pod, container string, command []string) (string, error) {
+			args := slices.Concat([]string{"exec", "-n", namespace, pod, "-c", container, "--"}, command)
+			return runner(ctx, "kubectl", args...)
+		},
 	}
-	return strings.TrimSpace(stdout.String()), nil
 }
 
-// ExecuteRiakAdmin executes a riak-admin command inside a pod via kubectl exec.
+// ExecuteRiakAdmin executes a riak-admin command inside a pod through the exec API.
 func (e *Executor) ExecuteRiakAdmin(ctx context.Context, namespace, podName, containerName string, args ...string) (string, error) {
 	e.log.V(2).Info("executing riak-admin command", "pod", podName, "args", args)
 
 	base := []string{
-		"exec",
-		"-n", namespace,
-		podName,
-		"-c", containerName,
-		"--",
 		// riak-admin calls the release's `riak` script directly, which falls back to
 		// the default vm.args (-sname riak) and so addresses the node as
 		// riak@<short hostname>. Point it at the generated vm.args the node was
@@ -64,12 +49,12 @@ func (e *Executor) ExecuteRiakAdmin(ctx context.Context, namespace, podName, con
 		"VMARGS_PATH=$(ls -1 /var/lib/riak/generated.conf/vm.*.args 2>/dev/null | tail -1) exec riak-admin \"$@\"",
 		"riak-admin",
 	}
-	cmdArgs := slices.Concat(base, args)
+	command := slices.Concat(base, args)
 
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	out, err := e.runnerFn(ctx, "kubectl", cmdArgs...)
+	out, err := e.exec(ctx, namespace, podName, containerName, command)
 	if err != nil {
 		// riak-admin 3.2 exits 0 on a failed command and prints the reply; older
 		// releases (3.0.x) exit 1 with the same kind of reply on stdout. Carry the

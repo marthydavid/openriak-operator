@@ -410,17 +410,19 @@ spec:
 		})
 
 		It("the operator's exec uses WebSockets instead of falling back to SPDY", func() {
-			// kubectl tries a WebSocket (an HTTP GET) first, which needs `get` on pods/exec besides
-			// the `create` that SPDY needs and that Kubernetes 1.35+ checks for both. Without `get`
-			// every riak-admin call is refused once and then retried over deprecated SPDY.
-			cmd := exec.Command("kubectl", "exec", "-v=6",
-				fmt.Sprintf("--as=system:serviceaccount:%s:%s", namespace, serviceAccountName),
-				"-n", riakNS, clusterName+"-0", "-c", "riak", "--", "true")
-			out, err := utils.Run(cmd)
-			_, _ = fmt.Fprintf(GinkgoWriter, "exec as the operator:\n%s\n", out)
+			// A WebSocket is opened with a GET, which needs `get` on pods/exec besides the `create`
+			// that SPDY needs and that Kubernetes 1.35+ checks for both. Without `get` every
+			// riak-admin call is refused once and then retried over deprecated SPDY.
+			By("bucket and user reconciliation having exec'd into the node")
+			Eventually(func(g Gomega) {
+				out, err := utils.Run(riakAdmin("security", "print-users"))
+				g.Expect(err).NotTo(HaveOccurred())
+				g.Expect(out).To(ContainSubstring("e2euser"))
+			}, 3*time.Minute, 5*time.Second).Should(Succeed())
+
+			out, err := utils.Run(exec.Command("kubectl", "logs", controllerPodName, "-n", namespace))
 			Expect(err).NotTo(HaveOccurred())
-			Expect(out).NotTo(ContainSubstring("RemoteCommand fallback"))
-			Expect(out).NotTo(ContainSubstring("403 Forbidden"))
+			Expect(out).NotTo(ContainSubstring("falling back to SPDY"))
 		})
 
 		It("the Riak container stays up past the entrypoint startup timeout", func() {
