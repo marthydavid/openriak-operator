@@ -169,6 +169,7 @@ var _ = Describe("rolling update of a RiakCluster", func() {
 	setRevisions := func(current, update string) {
 		sts := getSTS()
 		sts.Status.CurrentRevision, sts.Status.UpdateRevision = current, update
+		sts.Status.ObservedGeneration = sts.Generation
 		Expect(k8sClient.Status().Update(ctx, sts)).To(Succeed())
 	}
 
