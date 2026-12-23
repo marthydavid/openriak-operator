@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Build the operand image of one Riak version from versions.json for the local platform.
 #
-#   images/riak/build.sh 3.2.6 [image:tag]     # default tag: ghcr.io/marthydavid/riak:<version>
+#   images/riak/build.sh 3.2.6 [image:tag [docker build arguments...]]
+#                                              # default tag: ghcr.io/marthydavid/riak:<version>
 #   images/riak/build.sh --rpm-only 3.4.2      # only the RPM of a source-built version
 #
 # Versions with "source_commit" are compiled first (about 15 minutes), into images/riak/packages;
@@ -32,4 +33,4 @@ else
         --build-arg "AMD64_RPM_URL=$(field amd64_pkg)" --build-arg "AMD64_RPM_SHA256=$(field amd64_sha256)"
         --build-arg "ARM64_PKG_URL=$(field arm64_pkg)" --build-arg "ARM64_PKG_SHA256=$(field arm64_sha256)")
 fi
-[[ "$rpm_only" == 1 ]] || docker build --load -t "$image" "${args[@]}" .
+[[ "$rpm_only" == 1 ]] || docker build --load -t "$image" "${args[@]}" "${@:3}" .
