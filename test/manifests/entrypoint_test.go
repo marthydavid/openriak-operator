@@ -24,6 +24,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -229,5 +230,82 @@ func TestEntrypointNodeNameRetriesEmptyHosts(t *testing.T) {
 	}
 	if !strings.Contains(source, "read ") {
 		t.Errorf("source %q should say the hosts file was re-read", source)
+	}
+}
+
+// A Riak that was killed leaves bitcask.write.lock files whose PID matches the next Riak's in a
+// container. Left in place they hide the newest data and block writes, so they must go before Riak
+// starts, but never while another container still uses the volume.
+func TestEntrypointClearsStaleBitcaskLocks(t *testing.T) {
+	for _, tool := range []string{"bash", "flock"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip(tool + " not available")
+		}
+	}
+	raw, err := os.ReadFile(entrypointPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, block, found := strings.Cut(string(raw), "# --- volume-locks: begin")
+	block, _, ended := strings.Cut(block, "# --- volume-locks: end ---")
+	if !found || !ended {
+		t.Fatal("entrypoint lost its volume-locks markers")
+	}
+	dir := t.TempDir()
+	run := func() (string, error) {
+		cmd := exec.Command("bash", "-c", "set -eo pipefail\n#"+block+"\necho starting Riak")
+		cmd.Env = []string{"PATH=" + os.Getenv("PATH"), "RIAK_DATA_DIR=" + dir, "RIAK_VOLUME_WAIT=1"}
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	write := func(name string) string {
+		p := filepath.Join(dir, name)
+		if err := os.MkdirAll(filepath.Dir(p), 0o750); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, []byte("73 1.bitcask.data\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	exists := func(p string) bool { _, err := os.Stat(p); return err == nil }
+
+	if out, err := run(); err != nil || out != "starting Riak\n" {
+		t.Fatalf("empty volume: %v, %q", err, out)
+	}
+
+	locks := []string{
+		write("bitcask/0/bitcask.write.lock"),
+		write("bitcask/0/bitcask.merge.lock"),
+		write("multi/data/114179/bitcask.write.lock"),
+	}
+	data := write("bitcask/0/1.bitcask.data")
+
+	holder, err := os.OpenFile(filepath.Join(dir, ".in-use.lock"), os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Flock(int(holder.Fd()), syscall.LOCK_EX); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(); err == nil || !strings.Contains(out, "another container still runs Riak") {
+		t.Errorf("volume in use: want a refusal, got %v, %q", err, out)
+	}
+	if !exists(locks[0]) {
+		t.Error("removed the locks of a running Riak")
+	}
+
+	_ = holder.Close()
+	out, err := run()
+	if err != nil || !strings.Contains(out, "Removed 3 Bitcask lock files") || !strings.Contains(out, "starting Riak") {
+		t.Errorf("after the other container is gone: %v, %q", err, out)
+	}
+	for _, p := range locks {
+		if exists(p) {
+			t.Errorf("%s is still there", p)
+		}
+	}
+	if !exists(data) {
+		t.Error("removed a data file")
 	}
 }

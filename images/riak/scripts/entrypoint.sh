@@ -278,6 +278,44 @@ check_ring_identity() {
 }
 check_ring_identity
 
+# --- volume-locks: begin (exercised by test/manifests/entrypoint_test.go) ---
+# ---------------------------------------------------------------------------
+# Remove the lock files a killed Riak left on the data volume.
+#
+# Bitcask keeps <partition>/bitcask.write.lock with the PID of the writer and the
+# name of the file it is writing, and takes the lock for valid while a process
+# with that PID exists. In a container Riak has the same PID on every start, so
+# after a SIGKILL (out of memory, power loss, forced pod deletion) the new Riak
+# believed the locks of the dead one: it did not load the file named there, i.e.
+# hid the newest data of the partition, and refused every write to it with
+# {error,locked}, while the node looked healthy.
+#
+# No Riak runs in this container yet. That none runs in another one on the same
+# volume (a force-deleted pod whose container is still stopping) is ensured by
+# an flock on the volume: the kernel drops it when the last process that
+# inherited descriptor 9, i.e. the Erlang VM, is gone.
+# ---------------------------------------------------------------------------
+RIAK_DATA_DIR="${RIAK_DATA_DIR:-/var/lib/riak}"
+clear_stale_locks() {
+    local rc=0 stale
+    if command -v flock >/dev/null 2>&1 && : 2>/dev/null >> "${RIAK_DATA_DIR}/.in-use.lock"; then
+        exec 9>> "${RIAK_DATA_DIR}/.in-use.lock"
+        flock -w "${RIAK_VOLUME_WAIT:-120}" -E 75 9 || rc=$?
+        if [[ "${rc}" -eq 75 ]]; then
+            echo "ERROR: another container still runs Riak on this data volume; not starting a second one." >&2
+            exit 1
+        elif [[ "${rc}" -ne 0 ]]; then
+            echo "WARNING: this volume does not support file locks (flock exit ${rc}); continuing without." >&2
+        fi
+    fi
+    stale="$(find "${RIAK_DATA_DIR}" -maxdepth 4 -type f -name 'bitcask.*.lock' -print -delete 2>/dev/null | wc -l)" || true
+    if [[ "${stale}" -gt 0 ]]; then
+        echo "Removed ${stale} Bitcask lock files of a Riak that was killed on this volume."
+    fi
+}
+clear_stale_locks
+# --- volume-locks: end ---
+
 # ---------------------------------------------------------------------------
 # Start Riak in the foreground.
 #
