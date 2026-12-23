@@ -7,7 +7,8 @@
 #
 #   hack/e2e-resize.sh <riak image>
 #
-# STORAGE_CLASS must allow volume expansion. FSGROUP is the group of the image's riak user.
+# STORAGE_CLASS must allow volume expansion. FSGROUP is the group of the image's riak user; set it
+# to "" on OpenShift, where the SCC assigns the group and refuses a fixed one.
 # The pods may share a Kubernetes node (podAntiAffinity None), so a one-node cluster will do.
 # The namespace riak-resize is left in place.
 set -euo pipefail
@@ -15,7 +16,7 @@ IMAGE="${1:?usage: $0 <riak image>}"
 NS="${NS:-riak-resize}"
 CLUSTER=resize
 STORAGE_CLASS="${STORAGE_CLASS:-csi-hostpath-sc}"
-FSGROUP="${FSGROUP:-996}"
+FSGROUP="${FSGROUP-996}"
 
 k() { kubectl -n "$NS" "$@"; }
 status() { k get riakcluster "$CLUSTER" -o jsonpath="$1"; }
@@ -73,8 +74,7 @@ spec:
   size: 3
   image: $IMAGE
   podAntiAffinity: None
-  podSecurityContext:
-    fsGroup: $FSGROUP
+  podSecurityContext: ${FSGROUP:+{fsGroup: $FSGROUP\}}
   storageClassName: $STORAGE_CLASS
   storageSize: 1Gi
   resources:
