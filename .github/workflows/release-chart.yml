@@ -49,6 +49,12 @@ jobs:
           rendered=$(helm template smoke charts/openriak-operator --set crds.install=false)
           [ "$(grep -c '^kind: CustomResourceDefinition' <<<"$rendered" || true)" = 0 ]
 
+      - name: The image can be pinned by digest
+        run: |
+          digest="sha256:$(printf x | sha256sum | cut -d' ' -f1)"
+          helm template smoke charts/openriak-operator --set image.digest="$digest" |
+            grep -F "image: \"ghcr.io/marthydavid/openriak-operator@$digest\""
+
       - name: Render templates (all toggles flipped)
         run: |
           helm template smoke charts/openriak-operator \

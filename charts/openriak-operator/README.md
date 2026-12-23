@@ -104,7 +104,8 @@ Delete the Riak resources first if you want them gone, then remove the CRDs by h
 | Key | Default | Description |
 |-----|---------|-------------|
 | `image.repository` | `ghcr.io/marthydavid/openriak-operator` | Operator image |
-| `image.tag` | `""` (chart `appVersion`) | Operator image tag; pin a digest-resolved tag if you need to |
+| `image.tag` | `""` (chart `appVersion`) | Operator image tag |
+| `image.digest` | `""` | `sha256:...` to pull the image by digest instead of by tag, e.g. behind a digest mirror |
 | `image.pullPolicy` | `IfNotPresent` | Image pull policy |
 | `imagePullSecrets` | `[]` | Pull secrets for the operator image |
 | `nameOverride`, `fullnameOverride` | `""` | Override resource names |
