@@ -139,7 +139,7 @@ Use a different default Riak image and scrape the operator with Prometheus:
 ```bash
 helm install openriak-operator charts/openriak-operator \
   --namespace openriak-system --create-namespace \
-  --set riak.image=ghcr.io/marthydavid/riak:3.4.0 \
+  --set riak.image=ghcr.io/marthydavid/riak:3.4.2 \
   --set metrics.serviceMonitor.enabled=true
 ```
 

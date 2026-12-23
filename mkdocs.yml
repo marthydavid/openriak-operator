@@ -50,6 +50,7 @@ nav:
       - Vanilla Kubernetes: platforms/kubernetes.md
       - OpenShift: platforms/openshift.md
   - Operations:
+      - Security of the Riak images: security.md
       - mTLS authentication: mtls.md
       - Operator configuration: operator-configuration.md
       - Metrics examples: metrics-examples.md
