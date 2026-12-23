@@ -1,5 +1,5 @@
 # Build stage — cross-compile for the target platform on the host platform.
-FROM --platform=$BUILDPLATFORM golang:1.25-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.27-alpine AS builder
 ARG TARGETOS
 ARG TARGETARCH
 
@@ -17,7 +17,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS:-linux} GOARCH=${TARGETARCH} \
     go build -a -ldflags="-w -s" -o manager cmd/main.go
 
 # Final image — alpine is multi-arch, kubectl is available for amd64 and arm64.
-FROM alpine:3.24
+FROM alpine:3.25
 RUN apk --no-cache add ca-certificates kubectl
 
 WORKDIR /

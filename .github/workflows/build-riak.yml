@@ -18,8 +18,22 @@ permissions:
   packages: write
 
 jobs:
+  # The published version/RPM combinations live in images/riak/versions.json, shared with the
+  # multi-node e2e matrix (test-e2e.yml) so every image that ships is also run.
+  versions:
+    name: Read versions.json
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.read.outputs.matrix }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: read
+        run: echo "matrix=$(jq -c . images/riak/versions.json)" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build and push ${{ matrix.riak_version }}
+    needs: versions
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -30,50 +44,20 @@ jobs:
       # (both OTP builds SIGILL on non-SVE arm64) and no other RPM-based
       # arm64 option, so it is amd64-only. 3.0.18 is ubuntu-only, hence 3.0.16.
       matrix:
-        include:
-          - riak_version: "3.0.16"
-            riak_minor: "3.0"
-            rhel_version: "8"
-            amzn_version: "2"
-            platforms: "linux/amd64,linux/arm64"
-            amd64_pkg: "https://files.tiot.jp/riak/kv/3.0/3.0.16/rhel/8/riak-3.0.16.OTP22.3-1.el8.x86_64.rpm"
-            amd64_sha256: "18dcbfff1820305aaf515be12b8e71e9db9689c935b19f355ed6ca11a9bcc3be"
-            arm64_pkg: "https://files.tiot.jp/riak/kv/3.0/3.0.16/amazon/2%20(graviton%203)/riak-3.0.16.tiot.graviton3.OTP22-1.amzn2.aarch64.rpm"
-            arm64_sha256: "885abeab0c338871ec52d06142b9219af0ce0d081fe7e83c063e56c6556a214f"
-            is_default: false
-          - riak_version: "3.2.6"
-            riak_minor: "3.2"
-            rhel_version: "8"
-            amzn_version: "2023"
-            platforms: "linux/amd64,linux/arm64"
-            amd64_pkg: "https://files.tiot.jp/riak/kv/3.2/3.2.6/rhel/8/riak-3.2.6.OTP24-1.el8.x86_64.rpm"
-            amd64_sha256: "63363abccafe83db9d440a9968dc436a0cd2753d0665093aff6d1a556f3e2c05"
-            arm64_pkg: "https://files.tiot.jp/riak/kv/3.2/3.2.6/amazon/2023%20(graviton%202)/riak-3.2.6.OTP24-1.amzn2023.aarch64.rpm"
-            arm64_sha256: "a62366fb0e2e90f55a36c05993d028db24bd831696b1a031dc61cfd0c2d200a9"
-            is_default: true
-          - riak_version: "3.4.0"
-            riak_minor: "3.4"
-            rhel_version: "9"
-            amzn_version: "2023"
-            platforms: "linux/amd64"
-            amd64_pkg: "https://files.tiot.jp/riak/kv/3.4/3.4.0/rhel/9/riak-3.4.0.OTP26-1.el9.x86_64.rpm"
-            amd64_sha256: "72c02db420dc5a0cde5c27a2bd1813fc74e56b663f1167b9b7a0795fae5bfc77"
-            arm64_pkg: ""
-            arm64_sha256: ""
-            is_default: false
+        include: ${{ fromJSON(needs.versions.outputs.matrix) }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up QEMU (arm64 cross-build)
-        uses: docker/setup-qemu-action@v4
+        uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GitHub Container Registry
         if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
-        uses: docker/login-action@v4
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -81,7 +65,7 @@ jobs:
 
       - name: Docker metadata
         id: meta
-        uses: docker/metadata-action@v6
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ghcr.io/marthydavid/riak
           tags: |
@@ -94,7 +78,7 @@ jobs:
             type=raw,value=latest,enable=${{ matrix.is_default && github.ref == 'refs/heads/main' }}
 
       - name: Build and push
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: images/riak
           platforms: ${{ matrix.platforms }}

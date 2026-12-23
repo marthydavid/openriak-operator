@@ -131,7 +131,7 @@ spec:
   size: 3
   monitoring:
     enabled: true
-    # exporterImage: quay.io/prometheuscommunity/json-exporter:v0.6.0  # override optional
+    # exporterImage: quay.io/prometheuscommunity/json-exporter:v0.8.0  # override optional
 ```
 
 Exported series are prefixed `riak_` and cover throughput (`riak_node_gets`, `riak_node_puts`,

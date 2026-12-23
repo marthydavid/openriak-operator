@@ -2,6 +2,7 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended",
+    "helpers:pinGitHubActionDigests",
     ":semanticCommitTypeAll(chore)"
   ],
   "timezone": "Europe/Budapest",
@@ -17,11 +18,11 @@
     "gomodTidy"
   ],
   "constraints": {
-    "go": "1.25.14"
+    "go": "1.27.5"
   },
   "packageRules": [
     {
-      "description": "Only offer module versions that build on the Go line this repo targets (constraints.go above, which must be a full version: strict filtering rejects a bare 1.25 as an invalid constraint). constraints.go alone just picks the toolchain Renovate runs; without strict filtering it would still propose a dependency whose own go.mod requires a newer Go. This only covers the gomod manager: tools pinned in the Makefile need their own allowedVersions rule (see controller-tools).",
+      "description": "Only offer module versions that build on the Go line this repo targets (constraints.go above, which must be a full version: strict filtering rejects a bare 1.27 as an invalid constraint). constraints.go alone just picks the toolchain Renovate runs; without strict filtering it would still propose a dependency whose own go.mod requires a newer Go. This only covers the gomod manager: tools pinned in the Makefile need their own allowedVersions rule (see controller-tools).",
       "matchManagers": [
         "gomod"
       ],
@@ -43,7 +44,7 @@
       "enabled": false
     },
     {
-      "description": "controller-gen is pinned in the Makefile and read by a custom manager, which the strict Go-constraint filtering above does not cover. v0.22.0 requires Go >= 1.26 and breaks `make manifests` on the repo's Go 1.25. Raise this bound together with the Go line.",
+      "description": "controller-gen is pinned in the Makefile and read by a custom manager, which the strict Go-constraint filtering above does not cover. It follows the Kubernetes library line (0.35), so raise this bound together with it.",
       "matchPackageNames": [
         "sigs.k8s.io/controller-tools"
       ],
@@ -93,14 +94,14 @@
       "enabled": false
     },
     {
-      "description": "Keep the builder image on the Go line the module targets (1.25). golangci-lint cannot parse export data from a newer Go than it was built with, and controller-gen v0.22+ needs Go 1.26, so a silent bump here breaks lint and codegen.",
+      "description": "Keep the builder image on the Go line CI uses (1.27). golangci-lint cannot parse export data from a newer Go than it was built with, so a silent bump here breaks lint. Go supports only its two newest lines: move on before 1.29 is released, or the operator ships a standard library without security fixes.",
       "matchDatasources": [
         "docker"
       ],
       "matchPackageNames": [
         "golang"
       ],
-      "allowedVersions": "<1.26"
+      "allowedVersions": "<1.28"
     },
     {
       "description": "The Riak operand image pins per-architecture bases and full RPM URLs that were chosen by hand (some upstream aarch64 builds SIGILL on non-SVE arm64 — see CLAUDE.md). Version changes here are a curation decision, never an automatic one.",

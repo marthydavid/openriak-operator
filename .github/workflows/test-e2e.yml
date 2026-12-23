@@ -18,7 +18,17 @@ on:
       - ".claude/**"
       - ".github/workflows/docs.yml"
 
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 env:
+  # Installed with `go install`, so the module checksum database vouches for the binary.
+  KIND_VERSION: v0.33.0
+  CERT_MANAGER_VERSION: v1.21.4
   # Stable tag derived from the commit SHA — the same value used by build-operator.yml.
   # Kind loads the image from a local tar, so no registry push is needed.
   IMG: ghcr.io/marthydavid/openriak-operator:sha-${{ github.sha }}
@@ -32,18 +42,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '~1.25'
+          go-version: '~1.27'
 
       - name: Build image (local platform only)
-        uses: docker/build-push-action@v7
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           # Single-arch for speed; multi-arch is handled by build-operator.yml on push/tag.
@@ -55,38 +65,50 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Upload image artifact
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: operator-image
           path: /tmp/operator-image.tar
           retention-days: 1
 
   # ── E2E ──────────────────────────────────────────────────────────────────────
-  # Download the image artifact, load it into a Kind cluster, and run the suite.
+  # Download the image artifact, load it into a Kind cluster, and run the suite, on every
+  # Kubernetes minor kind publishes a node image for (digests from the kind release notes).
   e2e:
-    name: Run e2e suite
+    name: e2e suite (Kubernetes ${{ matrix.k8s }})
     runs-on: ubuntu-latest
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - k8s: v1.34.11
+            node: kindest/node:v1.34.11@sha256:44e222ee2132dab25ff87301682f89eb82c7880ea3a1bf543bfe9708fd08d67d
+          - k8s: v1.35.8
+            node: kindest/node:v1.35.8@sha256:07b2536e30b803ed61d1677a79df6115f798ce64c80f9e22f6ed45afd09323c0
+          - k8s: v1.36.4
+            node: kindest/node:v1.36.4@sha256:099e049362a1526b2db71494e1947aae99bd16290d7c895f2b7ea312e3cbfaed
+          - k8s: v1.37.0
+            node: kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '~1.25'
+          go-version: '~1.27'
 
       - name: Install Kind
         run: |
-          curl -Lo ./kind https://kind.sigs.k8s.io/dl/latest/kind-linux-amd64
-          chmod +x ./kind
-          sudo mv ./kind /usr/local/bin/kind
+          go install "sigs.k8s.io/kind@${KIND_VERSION}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
       - name: Create Kind cluster
-        run: kind create cluster --name e2e
+        run: kind create cluster --name e2e --image '${{ matrix.node }}' --wait 5m
 
       - name: Download image artifact
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: operator-image
           path: /tmp
@@ -116,13 +138,126 @@ jobs:
           # it (and skips the install if already present).
           PROMETHEUS_INSTALL_SKIP: "true"
         run: |
-          go mod tidy
           make test-e2e
 
       - name: Upload diagnostic logs
         if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: e2e-logs-${{ github.run_id }}
+          name: e2e-logs-${{ matrix.k8s }}
           path: /tmp/e2e-logs/
+          retention-days: 7
+
+  # ── Multi-node ───────────────────────────────────────────────────────────────
+  # A real three-node ring on three Kubernetes nodes for every Riak version we publish,
+  # installed with the Helm chart and checked by the scale harness: ring membership and balance,
+  # users, grants, bucket types, cert-manager and external-CA client certificates, metrics, a
+  # short mTLS stress load, then changed grants/buckets and deleted users, verified on every node.
+  versions:
+    name: Read versions.json
+    runs-on: ubuntu-latest
+    outputs:
+      riak: ${{ steps.read.outputs.riak }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: read
+        run: echo "riak=$(jq -c . images/riak/versions.json)" >> "$GITHUB_OUTPUT"
+
+  multi-node:
+    name: 3 nodes, Riak ${{ matrix.riak.riak_version }}, distribution ${{ matrix.dist }}
+    runs-on: ubuntu-latest
+    needs: [build, versions]
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        riak: ${{ fromJSON(needs.versions.outputs.riak) }}
+        dist: [plain, tls]
+    env:
+      RIAK_IMG: ghcr.io/marthydavid/riak:${{ matrix.riak.riak_version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '~1.27'
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      - name: Create a four-node Kind cluster
+        run: |
+          go install "sigs.k8s.io/kind@${KIND_VERSION}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          "$(go env GOPATH)/bin/kind" create cluster --name e2e --wait 5m --config - <<'YAML'
+          kind: Cluster
+          apiVersion: kind.x-k8s.io/v1alpha4
+          nodes:
+            - role: control-plane
+            - role: worker
+            - role: worker
+            - role: worker
+          YAML
+
+      - name: Download image artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: operator-image
+          path: /tmp
+
+      - name: Build the Riak image from this branch and load both images
+        run: |
+          docker load < /tmp/operator-image.tar
+          docker build -t "$RIAK_IMG" \
+            --build-arg RHEL_VERSION='${{ matrix.riak.rhel_version }}' \
+            --build-arg AMD64_RPM_URL='${{ matrix.riak.amd64_pkg }}' \
+            --build-arg AMD64_RPM_SHA256='${{ matrix.riak.amd64_sha256 }}' \
+            images/riak
+          kind load docker-image "$IMG" "$RIAK_IMG" --name e2e
+
+      - name: Install cert-manager
+        run: |
+          kubectl apply -f "https://github.com/cert-manager/cert-manager/releases/download/${CERT_MANAGER_VERSION}/cert-manager.yaml"
+          kubectl -n cert-manager wait deploy --all --for=condition=Available --timeout=5m
+
+      - name: Install the operator with the Helm chart
+        run: |
+          helm install openriak-operator charts/openriak-operator \
+            --namespace openriak-system --create-namespace \
+            --set image.tag="${IMG##*:}" --set image.pullPolicy=Never \
+            --wait --timeout 3m
+
+      - name: Run the harness
+        run: |
+          go run ./test/scale \
+            -clusters 1 -replicas 3 -users 4 -external-users 1 -buckets 4 \
+            -image "$RIAK_IMG" -storage-class standard \
+            -dist-tls=${{ matrix.dist == 'tls' }} \
+            -monitoring -scrape-kind None \
+            -stress -stress-duration 30s -stress-clients 1 -stress-threads 4 \
+            -mutate -delete-users-every 2 \
+            -timeout 15m -verify-timeout 5m -keep
+
+      - name: Collect diagnostics
+        if: failure()
+        run: |
+          mkdir -p /tmp/diag && cd /tmp/diag
+          kubectl get pods,pvc,events -A -o wide > cluster.txt || true
+          kubectl describe pods -n scale-test > describe.txt || true
+          kubectl get riakclusters,riakusers,riakbuckets -A -o yaml > crs.yaml || true
+          kubectl logs -n openriak-system deploy/openriak-operator --tail=3000 > operator.log || true
+          for p in $(kubectl get pods -n scale-test -o name); do
+            kubectl logs -n scale-test "$p" --all-containers --tail=2000 > "$(basename "$p").log" || true
+            kubectl logs -n scale-test "$p" -c riak --previous --tail=2000 > "$(basename "$p").previous.log" 2>/dev/null || true
+          done
+
+      - name: Upload diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: multi-node-${{ matrix.riak.riak_version }}-${{ matrix.dist }}
+          path: /tmp/diag
           retention-days: 7
