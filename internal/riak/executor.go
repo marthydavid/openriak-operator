@@ -45,8 +45,14 @@ func (e *Executor) ExecuteRiakAdmin(ctx context.Context, namespace, podName, con
 		// the default vm.args (-sname riak) and so addresses the node as
 		// riak@<short hostname>. Point it at the generated vm.args the node was
 		// started with so it finds the node under its real (FQDN) name.
+		//
+		// An exec'd command inherits the container runtime's open-file limit, up to
+		// 2^30 with containerd. The Erlang VM behind riak-admin sizes its port table
+		// from it and OTP 22 closes every possible descriptor in turn, so without
+		// the ulimit it hangs, or uses enough memory to get the node OOM-killed. The
+		// images set it in their launchers as well; this covers the older ones.
 		"sh", "-c",
-		"VMARGS_PATH=$(ls -1 /var/lib/riak/generated.conf/vm.*.args 2>/dev/null | tail -1) exec riak-admin \"$@\"",
+		"ulimit -n 65536 2>/dev/null; VMARGS_PATH=$(ls -1 /var/lib/riak/generated.conf/vm.*.args 2>/dev/null | tail -1) exec riak-admin \"$@\"",
 		"riak-admin",
 	}
 	command := slices.Concat(base, args)

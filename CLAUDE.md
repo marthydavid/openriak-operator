@@ -153,6 +153,9 @@ non-SVE arm64 like Apple Silicon, Ampere, Graviton2) are published amd64-only. P
 are irregular across versions, so each published version carries full URLs in the build-riak
 workflow matrix. 3.0.18 is ubuntu-only upstream, hence 3.0.16. amzn2 (3.0.x arm64) needs
 openssl11-libs for the libcrypto.so.1.1 the Graviton build links.
+`images/riak/smoke-test.sh <image>` runs one node of an image the way the operator uses it, under containerd's open-file
+limit; CI does so for every version and architecture. Do not drop the `ulimit -n 65536` lines (Dockerfile, executor):
+an exec'd `riak-admin` otherwise inherits a limit of up to 2^30, which hangs OTP 22 and costs the others over 1 GB.
 The operator image is built from the root `Dockerfile` (multi-arch amd64+arm64).
 
 Build locally:

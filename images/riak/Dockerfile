@@ -91,6 +91,18 @@ RUN if [ ! -e /usr/sbin/riak-admin ]; then \
         && chmod 755 /usr/sbin/riak-admin; \
     fi
 
+# Every Erlang VM sizes its port table from the open-file limit, and Erlang 22 (Riak 3.0) also
+# closes each possible descriptor one by one before it starts. containerd gives containers a limit
+# of up to 2^30, so a `kubectl exec ... riak-admin` then hung for minutes or used over a gigabyte
+# and got the node OOM-killed. The entrypoint sets the limit for the node itself; exec'd commands
+# do not pass through it, so the launchers set it too.
+RUN for f in /usr/sbin/riak /usr/sbin/riak-admin /usr/lib64/riak/bin/riak /usr/lib64/riak/bin/riak-admin; do \
+        if [ -f "$f" ] && head -c 2 "$f" | grep -q '#!'; then \
+            sed -i --follow-symlinks '1a ulimit -n 65536 2>/dev/null || true' "$f" || exit 1; \
+        fi; \
+    done \
+    && grep -q '^ulimit -n 65536' /usr/sbin/riak && grep -q '^ulimit -n 65536' /usr/sbin/riak-admin
+
 COPY scripts/entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod 755 /usr/local/bin/entrypoint.sh
 

@@ -80,6 +80,10 @@ func TestExecuteRiakAdmin_buildsCorrectArgs(t *testing.T) {
 	if !strings.Contains(script, "VMARGS_PATH=") || !strings.Contains(script, "exec riak-admin") {
 		t.Errorf("unexpected wrapper script: %q", script)
 	}
+	// Without the limit an exec'd Erlang VM can use up the node's memory (see ExecuteRiakAdmin).
+	if !strings.HasPrefix(script, "ulimit -n 65536") {
+		t.Errorf("wrapper script does not set the open-file limit: %q", script)
+	}
 	if got := c.args[len(wantPrefix)+1:]; len(got) != 2 || got[0] != "riak-admin" || got[1] != "status" {
 		t.Errorf("want trailing args [riak-admin status], got %v", got)
 	}

@@ -24,8 +24,9 @@ set -eo pipefail
 # the container before Riak starts. /var/run/riak and directory ownership
 # are baked into the image at build time (Dockerfile, as root).
 
-# Raise the open-file soft limit to Riak's recommended 65536. Containers default
-# it to 1024 (CRI-O), which throttles Riak under load and logs a startup warning.
+# Set the open-file limit to Riak's recommended 65536. Containers default it to
+# 1024 (CRI-O), which throttles Riak under load and logs a startup warning, or to
+# as much as 2^30 (containerd), from which Erlang sizes tables of over a gigabyte.
 # The hard limit is high enough that raising the soft limit needs no privileges;
 # ignore failure if the hard cap happens to be lower than 65536.
 ulimit -n 65536 2>/dev/null || true
