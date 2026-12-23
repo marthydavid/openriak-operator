@@ -150,7 +150,8 @@ base with the RHEL x86_64 RPM, arm64 uses an Amazon Linux base with the Graviton
 (installed `--nodeps` with a bundled-ERTS escript symlink). Only RPM-based distributions are
 used. 3.4.0's upstream aarch64 RPMs were graviton3/SVE builds that SIGILL on other arm64 CPUs. 3.4.2 is
 compiled from the pinned upstream commit instead (`source_commit` in `images/riak/versions.json`, inputs that
-upstream follows by branch pinned in `images/riak/source/pins.txt`); go back to upstream RPMs once they exist.
+upstream follows by branch pinned in `images/riak/source/pins.txt`, unreleased fixes in `images/riak/source/patches`).
+Go back to upstream RPMs only once they contain those patches: plain 3.4.2 cannot create a bucket type without a data type.
 `images/riak/build.sh <version>` builds any version locally. `images/riak/versions.json` is the single list of
 published versions, read by the build, e2e and security workflows. 3.0.18 is ubuntu-only upstream, hence 3.0.16. amzn2 (3.0.x arm64) needs
 openssl11-libs for the libcrypto.so.1.1 the Graviton build links.

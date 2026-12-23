@@ -1,0 +1,17 @@
+`riak admin bucket-type create` refuses every bucket type that has no "datatype" property, so 3.4.2
+cannot create a plain key/value bucket type: "Cannot create bucket type X: invalid data type".
+The check added in riak_kv 4ff85984 looks the property up in the list of data types, and an absent
+one gives `undefined`. JSON values are never that atom, so unknown data types are still refused.
+Reported upstream: https://github.com/OpenRiak/riak_kv/issues/214. Drop this once it is released.
+
+--- a/src/riak_kv_console.erl
++++ b/src/riak_kv_console.erl
+@@ -541,7 +541,7 @@
+     case proplists:get_value(<<"props">>, Fields) of
+         {struct, Props} ->
+             case lists:member(
+-                   proplists:get_value(?JSON_DATATYPE, Props), ExistingDatatypes) of
++                   proplists:get_value(?JSON_DATATYPE, Props), [undefined | ExistingDatatypes]) of
+                 true ->
+                     ErlProps = [riak_kv_wm_utils:erlify_bucket_prop(P) || P <- Props],
+                     bucket_type_print_create_result(

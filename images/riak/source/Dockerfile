@@ -35,10 +35,23 @@ RUN /tmp/pin-sources.sh /tmp/pins.txt
 RUN git clone --quiet --depth 1 --branch "riak-${RIAK_VERSION}" https://github.com/OpenRiak/riak /src/riak \
     && [ "$(git -C /src/riak rev-parse HEAD)" = "${RIAK_COMMIT}" ]
 WORKDIR /src/riak
+# patches/<dependency>/*.patch: fixes upstream has not released yet, each with its reason on top.
+# `make package` compiles and packages the dependencies fetched here.
+COPY patches/ /src/patches/
+RUN ./rebar3 get-deps \
+    && for p in /src/patches/*/*.patch; do \
+        dep="$(basename "$(dirname "$p")")"; \
+        git -C "_build/default/lib/$dep" apply --verbose "$p" || exit 1; \
+    done
 RUN make package
+# The packaged code is the patched code: rebar3 has not fetched a dependency anew.
+RUN for p in /src/patches/*/*.patch; do \
+        git -C "_build/default/lib/$(basename "$(dirname "$p")")" apply --check --reverse "$p" || exit 1; \
+    done
 # Every git checkout that went into the build, to spot an input that is not pinned.
 RUN find _build -name .git -prune | sort | while read -r d; do \
-        printf '%s %s\n' "$(git -C "${d%/.git}" rev-parse HEAD)" "${d%/.git}"; done | tee /src/sources.txt \
+        printf '%s %s%s\n' "$(git -C "${d%/.git}" rev-parse HEAD)" "${d%/.git}" \
+            "$(git -C "${d%/.git}" diff --quiet || echo ' (patched)')"; done | tee /src/sources.txt \
     && mkdir /out && cp rel/pkg/out/packages/riak-*."$(uname -m)".rpm /out/ && cp /src/sources.txt "/out/sources-$(uname -m).txt" \
     && ls -l /out
 
