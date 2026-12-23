@@ -177,7 +177,9 @@ var _ = Describe("Manager", Ordered, func() {
 
 			By("waiting for the metrics endpoint to be ready")
 			verifyMetricsEndpointReady := func(g Gomega) {
-				cmd := exec.Command("kubectl", "get", "endpoints", metricsServiceName, "-n", namespace)
+				// EndpointSlices: the Endpoints API is deprecated since Kubernetes 1.33.
+				cmd := exec.Command("kubectl", "get", "endpointslices", "-n", namespace,
+					"-l", "kubernetes.io/service-name="+metricsServiceName)
 				output, err := utils.Run(cmd)
 				g.Expect(err).NotTo(HaveOccurred())
 				g.Expect(output).To(ContainSubstring("8443"), "Metrics endpoint is not ready")
@@ -197,7 +199,7 @@ var _ = Describe("Manager", Ordered, func() {
 			By("creating the curl-metrics pod to access the metrics endpoint")
 			cmd = exec.Command("kubectl", "run", "curl-metrics", "--restart=Never",
 				"--namespace", namespace,
-				"--image=curlimages/curl:7.78.0",
+				"--image=curlimages/curl:8.24.0",
 				"--", "/bin/sh", "-c", fmt.Sprintf(
 					"curl -v -k -H 'Authorization: Bearer %s' https://%s.%s.svc.cluster.local:8443/metrics",
 					token, metricsServiceName, namespace))
@@ -405,6 +407,20 @@ spec:
 				g.Expect(err).NotTo(HaveOccurred())
 				g.Expect(out).To(ContainSubstring("stats for"))
 			}, 2*time.Minute, 5*time.Second).Should(Succeed())
+		})
+
+		It("the operator's exec uses WebSockets instead of falling back to SPDY", func() {
+			// kubectl tries a WebSocket (an HTTP GET) first, which needs `get` on pods/exec besides
+			// the `create` that SPDY needs and that Kubernetes 1.35+ checks for both. Without `get`
+			// every riak-admin call is refused once and then retried over deprecated SPDY.
+			cmd := exec.Command("kubectl", "exec", "-v=6",
+				fmt.Sprintf("--as=system:serviceaccount:%s:%s", namespace, serviceAccountName),
+				"-n", riakNS, clusterName+"-0", "-c", "riak", "--", "true")
+			out, err := utils.Run(cmd)
+			_, _ = fmt.Fprintf(GinkgoWriter, "exec as the operator:\n%s\n", out)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(out).NotTo(ContainSubstring("RemoteCommand fallback"))
+			Expect(out).NotTo(ContainSubstring("403 Forbidden"))
 		})
 
 		It("the Riak container stays up past the entrypoint startup timeout", func() {

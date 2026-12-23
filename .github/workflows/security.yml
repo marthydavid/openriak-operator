@@ -1,0 +1,97 @@
+name: Security
+
+# Known vulnerabilities in what we ship. Runs weekly as well as on changes: advisories are
+# published against code that has not changed.
+on:
+  schedule:
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths-ignore: ["docs/**", "mkdocs.yml", "**.md", ".claude/**", ".github/workflows/docs.yml"]
+  pull_request:
+    paths-ignore: ["docs/**", "mkdocs.yml", "**.md", ".claude/**", ".github/workflows/docs.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  govulncheck:
+    name: govulncheck (reachable vulnerabilities)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '~1.27'
+
+      - name: Scan the operator
+        run: make vulncheck
+
+  operator-image:
+    name: Scan the operator image
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build
+        run: docker build -t operator:scan .
+
+      # Only findings that an update would fix can fail the job.
+      - name: Scan (fails on fixable high/critical)
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: operator:scan
+          only-fixed: true
+          severity-cutoff: high
+          fail-build: true
+          output-format: table
+
+  versions:
+    name: Read versions.json
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.read.outputs.matrix }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: read
+        run: echo "matrix=$(jq -c . images/riak/versions.json)" >> "$GITHUB_OUTPUT"
+
+  # Report only: the operand's packages come from upstream's RPMs and the base image, and a scanner
+  # does not know Riak's own CVEs (see docs/security.md for those).
+  riak-image:
+    name: Scan Riak ${{ matrix.riak_version }} (report only)
+    needs: versions
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.versions.outputs.matrix) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build
+        run: |
+          docker build -t riak:scan \
+            --build-arg RHEL_VERSION='${{ matrix.rhel_version }}' \
+            --build-arg AMD64_RPM_URL='${{ matrix.amd64_pkg }}' \
+            --build-arg AMD64_RPM_SHA256='${{ matrix.amd64_sha256 }}' \
+            images/riak
+
+      - name: Scan
+        uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3
+        with:
+          image: riak:scan
+          only-fixed: true
+          fail-build: false
+          output-format: table

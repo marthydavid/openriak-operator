@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run what CI runs, before pushing: gofmt, go vet, golangci-lint (the pinned v2.14.0,
+# Run what CI runs, before pushing: gofmt, go vet, golangci-lint (the pinned v2.16.0,
 # exactly like .github/workflows/lint.yml), and the unit tests. Exits non-zero on the first failure.
 #
 #   hack/pre-push.sh            # everything
@@ -23,7 +23,7 @@ go vet ./...
 
 # Use the Makefile's pinned golangci-lint rather than a globally installed one, which may be a
 # different major version and cannot be trusted to read this repo's config.
-echo "== golangci-lint v2.14.0 (as CI)"
+echo "== golangci-lint v2.16.0 (as CI)"
 make lint
 
 echo "== unit tests"

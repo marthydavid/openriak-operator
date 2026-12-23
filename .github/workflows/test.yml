@@ -18,20 +18,60 @@ on:
       - ".claude/**"
       - ".github/workflows/docs.yml"
 
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
+  # Unit and envtest suites against the API server of every Kubernetes minor from the oldest
+  # platform we target (OpenShift/OKD 4.21) to the newest release: admission, validation and
+  # defaulting of the objects the operator writes differ between them.
   test:
-    name: Run on Ubuntu
+    name: Unit tests (envtest ${{ matrix.k8s }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        k8s: ["1.34.1", "1.35.0", "1.36.2", "1.37.0", "1.38.0"]
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '~1.27'
+
+      - name: Running Tests
+        run: make test ENVTEST_K8S_VERSION=${{ matrix.k8s }}
+
+  generated:
+    name: Generated files are current
     runs-on: ubuntu-latest
     steps:
       - name: Clone the code
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup Go
-        uses: actions/setup-go@v7
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
-          go-version: '~1.25'
+          go-version: '~1.27'
 
-      - name: Running Tests
+      - name: go mod tidy, manifests and deepcopy leave no diff
         run: |
           go mod tidy
-          make test
+          make manifests generate
+          git diff --exit-code
+
+  python:
+    name: Stress client and soak report tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Clone the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Offline Python tests
+        run: make test-stressapp test-soak-report

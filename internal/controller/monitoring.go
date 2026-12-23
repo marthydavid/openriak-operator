@@ -47,7 +47,7 @@ const (
 
 	// defaultExporterImage translates Riak's JSON /stats into Prometheus
 	// metrics. Multi-arch (amd64+arm64) upstream image.
-	defaultExporterImage = "quay.io/prometheuscommunity/json-exporter:v0.6.0"
+	defaultExporterImage = "quay.io/prometheuscommunity/json-exporter:v0.8.0"
 
 	// riakStatsURL is scraped by the sidecar over the pod-local loopback.
 	// Verified against the operand: /stats keeps answering plain HTTP 200 on
@@ -218,6 +218,8 @@ func exporterContainer(cluster *riakv1.RiakCluster) corev1.Container {
 		Name:  exporterContainerName,
 		Image: image,
 		Args:  []string{"--config.file=/config/config.yml"},
+		// It needs nothing but its config file: no capabilities, no writable root.
+		SecurityContext: riakContainerSecurityContext(true),
 		Ports: []corev1.ContainerPort{
 			{Name: riakMetricsPortName, ContainerPort: riakMetricsPort, Protocol: corev1.ProtocolTCP},
 		},
