@@ -155,6 +155,9 @@ Go back to upstream RPMs only once they contain those patches: plain 3.4.2 canno
 `images/riak/build.sh <version>` builds any version locally. `images/riak/versions.json` is the single list of
 published versions, read by the build, e2e and security workflows. 3.0.18 is ubuntu-only upstream, hence 3.0.16. amzn2 (3.0.x arm64) needs
 openssl11-libs for the libcrypto.so.1.1 the Graviton build links.
+Publishing: `build-riak.yml` and `build-operator.yml` build natively per architecture, run the image, push that same
+image and only then create the multi-arch tags (`publish` job, needs all of them). Never add a step that rebuilds for
+publishing: what is published must be what was tested.
 `images/riak/smoke-test.sh <image>` runs one node of an image the way the operator uses it, under containerd's open-file
 limit; CI does so for every version and architecture. Do not drop the `ulimit -n 65536` lines (Dockerfile, executor):
 an exec'd `riak-admin` otherwise inherits a limit of up to 2^30, which hangs OTP 22 and costs the others over 1 GB.
