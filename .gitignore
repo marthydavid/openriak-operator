@@ -38,3 +38,4 @@ __pycache__/
 
 # graphify knowledge graph (rebuilt locally from code: `make graph`)
 graphify-out/
+images/riak/packages/

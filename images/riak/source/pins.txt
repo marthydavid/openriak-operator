@@ -1,0 +1,16 @@
+# Git repositories the Riak 3.4.2 build follows by branch instead of by commit: native libraries
+# cloned by eleveldb's Makefile and rebar3 plugins (rebar.lock covers neither). pin-sources.sh
+# makes each branch resolve to the commit below. Format: owner/repo branch commit
+OpenRiak/leveldb              openriak-3.4  91927a1d62f0550c9302ab5b42387c2c34dedb3b
+OpenRiak/leveldb_ee           openriak-3.4  6d818fb43f8d54b3b0d761a11ccf4358065791cf
+OpenRiak/snappy               openriak-3.4  ab93bf5360ea48d4471bb217a5f686982c99172f
+OpenRiak/port_compiler        openriak-3.4  2bcf34e1b520686eadd3ad5e11f86e81b0affdc7
+OpenRiak/port_compiler        openriak-3.2  3548861358091b7e37f696b15d8e42177dfafe5c
+OpenRiak/rebar3_cuttlefish    openriak-3.4  ace3d20eb499e56c047e72673abcc56bb467d0f6
+OpenRiak/cuttlefish           openriak-3.4  7aaab02ed0798da654ca3a1fea28e0e45b3d8420
+OpenRiak/rebar3_gpb_plugin    openriak-3.4  4a64410b553db7e3e6b0b438f2c918e18dd549ff
+OpenRiak/gpb                  openriak-3.4  1e53c28ec1dd2f99ae18f54fd80d83659f730d59
+OpenRiak/riak_pb_msgcodegen   openriak-3.4  55adf178a10f783cf16095f68a490e765dfc84f2
+OpenRiak/eqwalizer            openriak-3.4  759af3c1ab1062bcafbc4a528634f958d85a69f0
+OpenRiak/erlfmt               main          7cae13d3bee16d63ae1f7ef436559ea52fa6955e
+Quviq/eqc-rebar               master        82f5a9988b33ee8e8686c57632daa838e360fd6a

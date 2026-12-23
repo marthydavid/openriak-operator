@@ -27,7 +27,7 @@ cluster in the same namespace via `spec.clusterName`.
 | Operator | `ghcr.io/marthydavid/openriak-operator:<version>` |
 | Riak KV 3.2 (default) | `ghcr.io/marthydavid/riak:3.2.6` — amd64 + arm64 |
 | Riak KV 3.0 | `ghcr.io/marthydavid/riak:3.0.16` — amd64 + arm64 |
-| Riak KV 3.4 | `ghcr.io/marthydavid/riak:3.4.0` — amd64 only |
+| Riak KV 3.4 | `ghcr.io/marthydavid/riak:3.4.2` — the only one with the [December 2026 security fixes](security.md) |
 | Helm chart | `oci://ghcr.io/marthydavid/charts/openriak-operator` |
 
 !!! note "Authentication model"

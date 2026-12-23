@@ -53,9 +53,9 @@ and falls back to SPDY, with a log line, when the API server or a proxy refuses 
 |-------|-------|-------|
 | Riak 3.2.6 (default) | ✔ | ✔ (Graviton2-compatible build) |
 | Riak 3.0.16 | ✔ | ✔ |
-| Riak 3.4.0 | ✔ | ✘ |
+| Riak 3.4.2 | ✔ | ✔ |
 
-Apple Silicon: use the 3.2/3.0 arm64 images natively; 3.4 needs an amd64 environment.
+Apple Silicon: all three arm64 images run natively.
 
 ## Pod security
 
