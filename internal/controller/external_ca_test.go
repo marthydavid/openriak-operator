@@ -2,6 +2,7 @@ package controller
 
 import (
 	"context"
+	"strings"
 
 	"github.com/go-logr/logr"
 	. "github.com/onsi/ginkgo/v2"
@@ -197,6 +198,38 @@ var _ = Describe("External client CAs", func() {
 			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: userName, Namespace: ns}, u)).To(Succeed())
 			return u
 		}
+
+		It("records SecurityEnabled although the cluster status changes during the enable", func() {
+			// Enabling takes seconds and the cluster controller writes the status every 10s. With an
+			// Update of the object read before, users could stay without their Riak account for good.
+			mkUser()
+			readyCluster()
+			c := &riakv1.RiakCluster{}
+			Expect(k8sClient.Get(ctx, nn, c)).To(Succeed())
+			c.Status.SecurityEnabled = false
+			Expect(k8sClient.Status().Update(ctx, c)).To(Succeed())
+
+			enables := 0
+			r := &RiakUserReconciler{Client: k8sClient, Scheme: k8sClient.Scheme(),
+				Executor: riak.NewExecutorWithRunner(logr.Discard(), func(_ context.Context, _ string, args ...string) (string, error) {
+					if strings.Contains(strings.Join(args, " "), "security enable") {
+						enables++
+						other := &riakv1.RiakCluster{}
+						Expect(k8sClient.Get(ctx, nn, other)).To(Succeed())
+						other.Status.ReadyNodes = int32(enables)
+						Expect(k8sClient.Status().Update(ctx, other)).To(Succeed())
+					}
+					return "", nil
+				})}
+			for range 3 {
+				_, err := r.Reconcile(ctx, reconcile.Request{NamespacedName: types.NamespacedName{Name: userName, Namespace: ns}})
+				Expect(err).NotTo(HaveOccurred())
+			}
+			Expect(k8sClient.Get(ctx, nn, c)).To(Succeed())
+			Expect(c.Status.SecurityEnabled).To(BeTrue())
+			Expect(c.Status.ReadyNodes).To(BeEquivalentTo(1), "the other writer's change must survive")
+			Expect(enables).To(Equal(1))
+		})
 
 		It("rejects issuerRef together with externalSecretName, or neither", func() {
 			for _, ref := range []*riakv1.UserCertificateRef{

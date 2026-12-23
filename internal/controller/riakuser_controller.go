@@ -209,11 +209,14 @@ func (r *RiakUserReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 			r.failUser(ctx, user, "SecurityEnableFailed", fmt.Sprintf("failed to enable security: %v", err))
 			return ctrl.Result{RequeueAfter: 10 * time.Second}, nil
 		}
+		// A patch of this one field, not an Update of the object read before the enable:
+		// that takes seconds, the cluster controller writes the status every 10s, and
+		// with both on a 10s cycle the Update could conflict on every single retry.
+		before := cluster.DeepCopy()
 		cluster.Status.SecurityEnabled = true
-		if err := r.Status().Update(ctx, cluster); err != nil {
-			// The enable succeeded; only the flag write failed (e.g. a conflicting
-			// cluster status update). Requeue to retry — EnableSecurity is idempotent,
-			// so re-running it once on retry is harmless.
+		if err := r.Status().Patch(ctx, cluster, client.MergeFrom(before)); err != nil {
+			// The enable succeeded; only the flag write failed. Requeue to retry —
+			// EnableSecurity is idempotent, so re-running it once is harmless.
 			log.Error(err, "failed to record cluster SecurityEnabled; requeuing")
 			return ctrl.Result{RequeueAfter: 5 * time.Second}, nil
 		}

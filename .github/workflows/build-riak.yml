@@ -25,11 +25,37 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.read.outputs.matrix }}
+      smoke: ${{ steps.read.outputs.smoke }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: read
-        run: echo "matrix=$(jq -c . images/riak/versions.json)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "matrix=$(jq -c . images/riak/versions.json)" >> "$GITHUB_OUTPUT"
+          echo "smoke=$(jq -c '[.[] | .riak_version as $v | .platforms | split(",")[]
+            | {riak_version: $v, platform: ., runner: (if . == "linux/arm64" then "ubuntu-24.04-arm" else "ubuntu-latest" end)}]' \
+            images/riak/versions.json)" >> "$GITHUB_OUTPUT"
+
+  # Starts every image natively on each architecture it is published for and uses it the way the
+  # operator does. The kind clusters of the e2e workflow are amd64 only.
+  smoke:
+    name: Smoke test ${{ matrix.riak_version }} (${{ matrix.platform }})
+    needs: versions
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.versions.outputs.smoke) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build the image
+        run: images/riak/build.sh '${{ matrix.riak_version }}' riak:smoke
+
+      - name: Smoke test
+        run: images/riak/smoke-test.sh riak:smoke
 
   build:
     name: Build and push ${{ matrix.riak_version }}
