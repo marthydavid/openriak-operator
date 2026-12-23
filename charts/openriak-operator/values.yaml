@@ -6,6 +6,8 @@ image:
   repository: ghcr.io/marthydavid/openriak-operator
   # Defaults to the chart appVersion when empty.
   tag: ""
+  # sha256:... pins the image; the tag is then only shown in the version label.
+  digest: ""
   pullPolicy: IfNotPresent
 
 imagePullSecrets: []
