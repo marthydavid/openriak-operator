@@ -115,6 +115,29 @@ expect '"value":5' get /types/smoke_counter/buckets/b/datatypes/c
 expect smokeuser admin security print-users
 ok "data, bucket types and users survive a restart"
 
+# A killed node leaves Bitcask's locks behind. It once came back without its newest data and
+# refused writes to those partitions, looking healthy all the while.
+keys() { # put|get <prefix>: 300 keys, more than two for each of the 128 partitions; prints the failures
+  local n bad=0
+  for n in $(seq 1 300); do
+    if [[ "$1" == put ]]; then
+      curl -fsS --max-time 10 -X PUT -H 'Content-Type: text/plain' -d "$2$n" "$(url "/types/smoke_kv/buckets/b/keys/$2$n?w=3")" 2>/dev/null
+    else
+      [[ "$(get "/types/smoke_kv/buckets/b/keys/$2$n")" == "$2$n" ]]
+    fi || bad=$((bad + 1))
+  done
+  echo "$bad"
+}
+[[ "$(keys put before)" == 0 ]] || fail "writes failed before the kill"
+docker kill --signal KILL "$NAME" >/dev/null
+docker start "$NAME" >/dev/null
+wait_ready 3
+expect hello get /types/smoke_kv/buckets/b/keys/k
+[[ "$(docker logs "$NAME" 2>&1 | grep -c 'Bitcask lock files')" == 1 ]] || fail "the killed node left no locks: this test tests nothing"
+missing="$(keys get before)" refused="$(keys put after)"
+[[ "$missing" == 0 && "$refused" == 0 ]] || fail "after a SIGKILL $missing of 300 keys were missing and $refused of 300 writes refused"
+ok "a killed node keeps its data and accepts writes"
+
 # Upstream's graviton3 packages may use SVE, which kills them with SIGILL on Apple Silicon, Ampere and
 # Graviton 2. The CI runners have SVE, so running the image does not show it.
 if [[ "$(uname -m)" == aarch64 ]]; then
