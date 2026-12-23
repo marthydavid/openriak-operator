@@ -80,13 +80,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - uses: ./.github/actions/riak-rpm
+        with:
+          version: ${{ matrix.riak_version }}
+
       - name: Build
-        run: |
-          docker build -t riak:scan \
-            --build-arg RHEL_VERSION='${{ matrix.rhel_version }}' \
-            --build-arg AMD64_RPM_URL='${{ matrix.amd64_pkg }}' \
-            --build-arg AMD64_RPM_SHA256='${{ matrix.amd64_sha256 }}' \
-            images/riak
+        run: images/riak/build.sh '${{ matrix.riak_version }}' riak:scan
 
       - name: Scan
         uses: anchore/scan-action@11983a512817154c80a9db660c1a184be7513ed6 # v7.4.3

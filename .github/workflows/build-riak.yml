@@ -6,11 +6,13 @@ on:
     tags: ['riak-*']
     paths:
       - 'images/riak/**'
+      - '.github/actions/riak-rpm/**'
       - '.github/workflows/build-riak.yml'
   pull_request:
     branches: [main]
     paths:
       - 'images/riak/**'
+      - '.github/actions/riak-rpm/**'
       - '.github/workflows/build-riak.yml'
 
 permissions:
@@ -25,6 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.read.outputs.matrix }}
+      rpms: ${{ steps.read.outputs.rpms }}
       smoke: ${{ steps.read.outputs.smoke }}
     steps:
       - name: Checkout
@@ -32,15 +35,46 @@ jobs:
       - id: read
         run: |
           echo "matrix=$(jq -c . images/riak/versions.json)" >> "$GITHUB_OUTPUT"
-          echo "smoke=$(jq -c '[.[] | . as $v | .platforms | split(",")[]
-            | $v + {platform: ., runner: (if . == "linux/arm64" then "ubuntu-24.04-arm" else "ubuntu-latest" end)}]' \
+          echo "rpms=$(jq -c '[.[] | select(.source_commit) | .riak_version as $v
+            | {riak_version: $v, runner: "ubuntu-latest"}, {riak_version: $v, runner: "ubuntu-24.04-arm"}]' \
+            images/riak/versions.json)" >> "$GITHUB_OUTPUT"
+          echo "smoke=$(jq -c '[.[] | .riak_version as $v | .source_commit as $c | .platforms | split(",")[]
+            | {riak_version: $v, source_commit: $c, platform: ., runner: (if . == "linux/arm64" then "ubuntu-24.04-arm" else "ubuntu-latest" end)}]' \
             images/riak/versions.json)" >> "$GITHUB_OUTPUT"
 
+  # Versions without a usable upstream RPM are compiled on a native runner per architecture:
+  # Erlang and Riak under QEMU would take hours.
+  rpm:
+    name: Compile ${{ matrix.riak_version }} RPM (${{ matrix.runner }})
+    needs: versions
+    if: needs.versions.outputs.rpms != '[]'
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.versions.outputs.rpms) }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: ./.github/actions/riak-rpm
+        with:
+          version: ${{ matrix.riak_version }}
+
+      - name: Upload the RPM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: riak-rpm-${{ matrix.riak_version }}-${{ matrix.runner }}
+          path: images/riak/packages
+          retention-days: 7
+
   # Starts every image natively on each architecture it is published for and uses it the way the
-  # operator does. The kind clusters of the e2e workflow are amd64 only.
+  # operator does. The kind clusters of the e2e workflow are amd64 only. Nothing is pushed when an
+  # image fails here.
   smoke:
     name: Smoke test ${{ matrix.riak_version }} (${{ matrix.platform }})
-    needs: versions
+    needs: [versions, rpm]
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
@@ -51,37 +85,45 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Download the compiled RPM
+        if: matrix.source_commit
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: riak-rpm-${{ matrix.riak_version }}-${{ matrix.runner }}
+          path: images/riak/packages
+
       - name: Build the image
-        run: |
-          docker build -t riak:smoke \
-            --build-arg RHEL_VERSION='${{ matrix.rhel_version }}' \
-            --build-arg AMZN_VERSION='${{ matrix.amzn_version || '2023' }}' \
-            --build-arg AMD64_RPM_URL='${{ matrix.amd64_pkg }}' \
-            --build-arg AMD64_RPM_SHA256='${{ matrix.amd64_sha256 }}' \
-            --build-arg ARM64_PKG_URL='${{ matrix.arm64_pkg }}' \
-            --build-arg ARM64_PKG_SHA256='${{ matrix.arm64_sha256 }}' \
-            images/riak
+        run: images/riak/build.sh '${{ matrix.riak_version }}' riak:smoke
 
       - name: Smoke test
         run: images/riak/smoke-test.sh riak:smoke
 
   build:
     name: Build and push ${{ matrix.riak_version }}
-    needs: versions
+    needs: [versions, rpm, smoke]
+    if: ${{ !failure() && !cancelled() }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       # One entry per supported minor (latest patch). Upstream's layout is
       # irregular across versions, so each entry carries full RPM URLs:
       # amd64 = RHEL x86_64 RPM; arm64 = Amazon Linux Graviton RPM where an
-      # SVE-free build exists. 3.4.0 ships only graviton3/SVE aarch64 RPMs
-      # (both OTP builds SIGILL on non-SVE arm64) and no other RPM-based
-      # arm64 option, so it is amd64-only. 3.0.18 is ubuntu-only, hence 3.0.16.
+      # SVE-free build exists. An entry with source_commit is compiled from
+      # that upstream commit instead (images/riak/source). 3.0.18 is
+      # ubuntu-only, hence 3.0.16.
       matrix:
         include: ${{ fromJSON(needs.versions.outputs.matrix) }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download the compiled RPMs
+        if: matrix.source_commit
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: riak-rpm-${{ matrix.riak_version }}-*
+          path: images/riak/packages
+          merge-multiple: true
 
       - name: Set up QEMU (arm64 cross-build)
         uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
@@ -121,10 +163,11 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           build-args: |
             RHEL_VERSION=${{ matrix.rhel_version }}
-            AMZN_VERSION=${{ matrix.amzn_version }}
+            AMZN_VERSION=${{ matrix.amzn_version || '2023' }}
             AMD64_RPM_URL=${{ matrix.amd64_pkg }}
             AMD64_RPM_SHA256=${{ matrix.amd64_sha256 }}
             ARM64_PKG_URL=${{ matrix.arm64_pkg }}
             ARM64_PKG_SHA256=${{ matrix.arm64_sha256 }}
+            ${{ matrix.source_commit && 'RIAK_BASE=base-source' || '' }}
           cache-from: type=gha,scope=riak-${{ matrix.riak_version }}
           cache-to: type=gha,mode=max,scope=riak-${{ matrix.riak_version }}

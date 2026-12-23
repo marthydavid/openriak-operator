@@ -1,0 +1,36 @@
+name: Riak RPM from source
+description: >-
+  Compile the RPM of a source-built Riak version (versions.json "source_commit") for the runner's
+  architecture into images/riak/packages, from the build cache when possible. Does nothing for
+  versions that use an upstream RPM.
+inputs:
+  version:
+    description: riak_version from images/riak/versions.json
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: v
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+      run: |
+        jq -r --arg v "$VERSION" '.[] | select(.riak_version == $v)
+          | "commit=\(.source_commit // "")", "rhel=\(.rhel_version)"' images/riak/versions.json >> "$GITHUB_OUTPUT"
+        echo "arch=$(uname -m)" >> "$GITHUB_OUTPUT"
+    - if: steps.v.outputs.commit != ''
+      uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+    - if: steps.v.outputs.commit != ''
+      uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+      with:
+        context: images/riak/source
+        build-args: |
+          RHEL_VERSION=${{ steps.v.outputs.rhel }}
+          RIAK_VERSION=${{ inputs.version }}
+          RIAK_COMMIT=${{ steps.v.outputs.commit }}
+        outputs: type=local,dest=images/riak/packages
+        cache-from: type=gha,scope=riak-rpm-${{ inputs.version }}-${{ steps.v.outputs.arch }}
+        cache-to: type=gha,mode=max,scope=riak-rpm-${{ inputs.version }}-${{ steps.v.outputs.arch }}
+    - if: steps.v.outputs.commit != ''
+      shell: bash
+      run: ls -l images/riak/packages && cat images/riak/packages/sources-*.txt

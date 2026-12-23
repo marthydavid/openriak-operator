@@ -24,15 +24,12 @@
     "is_default": true
   },
   {
-    "riak_version": "3.4.0",
+    "riak_version": "3.4.2",
     "riak_minor": "3.4",
     "rhel_version": "9",
-    "amzn_version": "2023",
-    "platforms": "linux/amd64",
-    "amd64_pkg": "https://files.tiot.jp/riak/kv/3.4/3.4.0/rhel/9/riak-3.4.0.OTP26-1.el9.x86_64.rpm",
-    "amd64_sha256": "72c02db420dc5a0cde5c27a2bd1813fc74e56b663f1167b9b7a0795fae5bfc77",
-    "arm64_pkg": "",
-    "arm64_sha256": "",
+    "amzn_version": "",
+    "platforms": "linux/amd64,linux/arm64",
+    "source_commit": "13a5daab206351d197116769ab06aa603198833e",
     "is_default": false
   }
 ]
