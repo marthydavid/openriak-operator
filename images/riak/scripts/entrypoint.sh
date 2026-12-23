@@ -319,7 +319,8 @@ riak_admin() {
     [[ -n "${vmargs}" ]] || return 1
     VMARGS_PATH="${vmargs}" /usr/sbin/riak-admin "$@"
 }
-until riak_admin status 2>/dev/null | grep -q 'stats for'; do
+ADMIN_REPLY=""
+until ADMIN_REPLY="$(riak_admin status 2>&1)" && grep -q 'stats for' <<< "${ADMIN_REPLY}"; do
     if ! kill -0 "${RIAK_PID}" 2>/dev/null; then
         echo "ERROR: Riak exited during startup" >&2
         cat /var/log/riak/console.log >&2
@@ -327,8 +328,9 @@ until riak_admin status 2>/dev/null | grep -q 'stats for'; do
         exit 1
     fi
     if [ "${ELAPSED}" -ge "${RIAK_START_TIMEOUT}" ]; then
-        echo "ERROR: Riak did not become ready within ${RIAK_START_TIMEOUT}s" >&2
         cat /var/log/riak/console.log >&2
+        echo "ERROR: Riak did not become ready within ${RIAK_START_TIMEOUT}s. Last reply of riak-admin status:" >&2
+        tail -n 20 <<< "${ADMIN_REPLY:-(none)}" | sed 's/^/    /' >&2
         save_crash_logs "Riak did not become ready within ${RIAK_START_TIMEOUT}s"
         exit 1
     fi
