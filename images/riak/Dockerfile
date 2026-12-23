@@ -84,10 +84,14 @@ RUN mkdir -p /var/run/riak \
     && chown -R riak:0 /etc/riak /var/lib/riak /var/log/riak /var/run/riak \
     && chmod -R g=u    /etc/riak /var/lib/riak /var/log/riak /var/run/riak
 
-# Riak 3.0 has no riak-admin script: the admin CLI is `riak admin ...`. The entrypoint and the
-# operator both call riak-admin, so provide a wrapper where the RPM lacks one (3.2+ ships it).
-RUN if [ ! -e /usr/sbin/riak-admin ]; then \
-        printf '#!/bin/sh\nexec /usr/sbin/riak admin "$@"\n' > /usr/sbin/riak-admin \
+# In Riak 3.0 the admin CLI is `riak admin ...`, while the entrypoint and the operator call riak-admin.
+# The RHEL package has no such command. The Graviton one does, but it is only the extension that the
+# `riak` script sources; run directly it fails with "relx_nodetool: command not found" and the node
+# never got ready. So 3.0 always gets a wrapper. 3.2+ ships a riak-admin that works by itself.
+# rm first: a link to the extension must not be written through.
+RUN if [ ! -e /usr/sbin/riak-admin ] || ls -d /usr/lib64/riak/releases/3.0.* >/dev/null 2>&1; then \
+        rm -f /usr/sbin/riak-admin \
+        && printf '#!/bin/sh\nexec /usr/sbin/riak admin "$@"\n' > /usr/sbin/riak-admin \
         && chmod 755 /usr/sbin/riak-admin; \
     fi
 
