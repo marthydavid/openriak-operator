@@ -27,6 +27,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -42,7 +43,9 @@ const riakUserFinalizerName = "riak.openriak.io/user-finalizer"
 type RiakUserReconciler struct {
 	client.Client
 	Scheme   *runtime.Scheme
-	Executor *riak.Executor // if nil, a real executor is created per reconcile
+	Executor *riak.Executor // if nil, one using RESTConfig is created per reconcile
+	// RESTConfig is the API server connection used to exec riak-admin in the Riak pods.
+	RESTConfig *rest.Config
 	// APIReader reads Secrets and ConfigMaps uncached; nil falls back to Client.
 	APIReader client.Reader
 }
@@ -78,7 +81,7 @@ func (r *RiakUserReconciler) deleteRiakUser(ctx context.Context, user *riakv1.Ri
 	}
 	executor := r.Executor
 	if executor == nil {
-		executor = riak.NewExecutor(log.FromContext(ctx))
+		executor = riak.NewExecutor(log.FromContext(ctx), r.RESTConfig)
 	}
 	err := riak.NewManager(executor, r.Client, log.FromContext(ctx)).DeleteUser(ctx, cluster, user.Spec.Username)
 	if err != nil && time.Since(user.DeletionTimestamp.Time) > userDeleteGracePeriod {
@@ -182,7 +185,7 @@ func (r *RiakUserReconciler) Reconcile(ctx context.Context, req ctrl.Request) (c
 
 	executor := r.Executor
 	if executor == nil {
-		executor = riak.NewExecutor(log)
+		executor = riak.NewExecutor(log, r.RESTConfig)
 	}
 	manager := riak.NewManager(executor, r.Client, log)
 

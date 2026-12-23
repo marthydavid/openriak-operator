@@ -26,6 +26,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/client-go/rest"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
@@ -41,7 +42,9 @@ const riakBucketFinalizerName = "riak.openriak.io/bucket-finalizer"
 type RiakBucketReconciler struct {
 	client.Client
 	Scheme   *runtime.Scheme
-	Executor *riak.Executor // if nil, a real executor is created per reconcile
+	Executor *riak.Executor // if nil, one using RESTConfig is created per reconcile
+	// RESTConfig is the API server connection used to exec riak-admin in the Riak pods.
+	RESTConfig *rest.Config
 }
 
 // +kubebuilder:rbac:groups=riak.openriak.io,resources=riakbuckets,verbs=get;list;watch;create;update;patch;delete
@@ -121,7 +124,7 @@ func (r *RiakBucketReconciler) Reconcile(ctx context.Context, req ctrl.Request) 
 	// Create bucket
 	executor := r.Executor
 	if executor == nil {
-		executor = riak.NewExecutor(log)
+		executor = riak.NewExecutor(log, r.RESTConfig)
 	}
 	manager := riak.NewManager(executor, r.Client, log)
 
