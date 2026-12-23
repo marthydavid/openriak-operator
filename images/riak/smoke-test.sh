@@ -90,7 +90,14 @@ if create_type smoke_bad '{"props":{"datatype":"nonsense","allow_mult":true}}'; 
 fi
 ok "counter bucket type; unknown data types are refused"
 
-curl -fsS --max-time 10 -X PUT -H 'Content-Type: text/plain' -d hello "$(url /types/smoke_kv/buckets/b/keys/k)"
+# A node accepts connections a little before all of its partitions run, and refuses writes until then.
+start=$SECONDS
+until reply="$(curl -sS --fail-with-body --max-time 10 -X PUT -H 'Content-Type: text/plain' -d hello \
+  "$(url /types/smoke_kv/buckets/b/keys/k)" 2>&1)"; do
+  echo "write refused after $((SECONDS - start)) s: $reply"
+  ((SECONDS - start < 60)) || fail "no write was accepted within a minute"
+  sleep 2
+done
 expect hello get /types/smoke_kv/buckets/b/keys/k
 curl -fsS --max-time 10 -X POST -H 'Content-Type: application/json' -d '{"increment":5}' \
   "$(url /types/smoke_counter/buckets/b/datatypes/c)" >/dev/null

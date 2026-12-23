@@ -32,8 +32,8 @@ jobs:
       - id: read
         run: |
           echo "matrix=$(jq -c . images/riak/versions.json)" >> "$GITHUB_OUTPUT"
-          echo "smoke=$(jq -c '[.[] | .riak_version as $v | .platforms | split(",")[]
-            | {riak_version: $v, platform: ., runner: (if . == "linux/arm64" then "ubuntu-24.04-arm" else "ubuntu-latest" end)}]' \
+          echo "smoke=$(jq -c '[.[] | . as $v | .platforms | split(",")[]
+            | $v + {platform: ., runner: (if . == "linux/arm64" then "ubuntu-24.04-arm" else "ubuntu-latest" end)}]' \
             images/riak/versions.json)" >> "$GITHUB_OUTPUT"
 
   # Starts every image natively on each architecture it is published for and uses it the way the
@@ -52,7 +52,15 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Build the image
-        run: images/riak/build.sh '${{ matrix.riak_version }}' riak:smoke
+        run: |
+          docker build -t riak:smoke \
+            --build-arg RHEL_VERSION='${{ matrix.rhel_version }}' \
+            --build-arg AMZN_VERSION='${{ matrix.amzn_version || '2023' }}' \
+            --build-arg AMD64_RPM_URL='${{ matrix.amd64_pkg }}' \
+            --build-arg AMD64_RPM_SHA256='${{ matrix.amd64_sha256 }}' \
+            --build-arg ARM64_PKG_URL='${{ matrix.arm64_pkg }}' \
+            --build-arg ARM64_PKG_SHA256='${{ matrix.arm64_sha256 }}' \
+            images/riak
 
       - name: Smoke test
         run: images/riak/smoke-test.sh riak:smoke
