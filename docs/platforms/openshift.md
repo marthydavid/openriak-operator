@@ -76,7 +76,8 @@ spec:
   image: ghcr.io/marthydavid/riak@sha256:<digest>
 ```
 
-and the operator's default via `riak.image` in the chart values.
+and the operator's default via `riak.image` in the chart values. The operator's own image is pinned with
+`image.digest`.
 
 ## Exposing Riak
 
