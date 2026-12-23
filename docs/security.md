@@ -23,7 +23,7 @@ affected. Upstream fixed them only in 3.4.2; the 3.0 and 3.2 branches have no fi
 | `riak:3.4.2` | fixed |
 | `riak:3.4.0` | vulnerable; replaced by 3.4.2 |
 | `riak:3.2.6` (the operator's default) | vulnerable, no upstream fix |
-| `riak:3.0.16` | vulnerable, no upstream fix |
+| `riak:3.0.16` | vulnerable, no upstream fix; amd64 only |
 
 To move a cluster, set `spec.image: ghcr.io/marthydavid/riak:3.4.2`. The operator restarts one node at a
 time and waits for transfers in between. CI upgrades a three-node 3.2.6 cluster (leveldb) with data to

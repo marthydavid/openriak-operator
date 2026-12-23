@@ -4,7 +4,7 @@
     "riak_minor": "3.0",
     "rhel_version": "8",
     "amzn_version": "2",
-    "platforms": "linux/amd64,linux/arm64",
+    "platforms": "linux/amd64",
     "amd64_pkg": "https://files.tiot.jp/riak/kv/3.0/3.0.16/rhel/8/riak-3.0.16.OTP22.3-1.el8.x86_64.rpm",
     "amd64_sha256": "18dcbfff1820305aaf515be12b8e71e9db9689c935b19f355ed6ca11a9bcc3be",
     "arm64_pkg": "https://files.tiot.jp/riak/kv/3.0/3.0.16/amazon/2%20(graviton%203)/riak-3.0.16.tiot.graviton3.OTP22-1.amzn2.aarch64.rpm",

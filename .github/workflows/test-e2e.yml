@@ -153,7 +153,7 @@ jobs:
           retention-days: 7
 
   # ── Multi-node ───────────────────────────────────────────────────────────────
-  # A real three-node ring on three Kubernetes nodes for every Riak version we publish,
+  # A real three-node ring on three Kubernetes nodes for every Riak version and architecture we publish,
   # installed with the Helm chart and checked by the scale harness: ring membership and balance,
   # users, grants, bucket types, cert-manager and external-CA client certificates, metrics, a
   # short mTLS stress load, then changed grants/buckets and deleted users, verified on every node.
@@ -161,26 +161,26 @@ jobs:
     name: Read versions.json
     runs-on: ubuntu-latest
     outputs:
-      riak: ${{ steps.read.outputs.riak }}
+      rings: ${{ steps.read.outputs.rings }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - id: read
-        run: echo "riak=$(jq -c . images/riak/versions.json)" >> "$GITHUB_OUTPUT"
+        run: |
+          echo "rings=$(jq -c '[.[] | .riak_version as $v | (.platforms | split(",")[] | split("/")[1]) as $arch
+            | {riak_version: $v, arch: $arch, dist: ("plain", "tls")}]' images/riak/versions.json)" >> "$GITHUB_OUTPUT"
 
   multi-node:
-    name: 3 nodes, Riak ${{ matrix.riak.riak_version }}, distribution ${{ matrix.dist }}, ${{ matrix.arch }}
+    name: 3 nodes, Riak ${{ matrix.riak_version }}, distribution ${{ matrix.dist }}, ${{ matrix.arch }}
     runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     needs: [build, versions]
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        riak: ${{ fromJSON(needs.versions.outputs.riak) }}
-        dist: [plain, tls]
-        arch: [amd64, arm64]
+        include: ${{ fromJSON(needs.versions.outputs.rings) }}
     env:
-      RIAK_IMG: ghcr.io/marthydavid/riak:${{ matrix.riak.riak_version }}
+      RIAK_IMG: ghcr.io/marthydavid/riak:${{ matrix.riak_version }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -215,12 +215,12 @@ jobs:
 
       - uses: ./.github/actions/riak-rpm
         with:
-          version: ${{ matrix.riak.riak_version }}
+          version: ${{ matrix.riak_version }}
 
       - name: Build the Riak image from this branch and load both images
         run: |
           docker load < /tmp/operator-image.tar
-          images/riak/build.sh '${{ matrix.riak.riak_version }}' "$RIAK_IMG"
+          images/riak/build.sh '${{ matrix.riak_version }}' "$RIAK_IMG"
           kind load docker-image "$IMG" "$RIAK_IMG" --name e2e
 
       - name: Install cert-manager
@@ -243,7 +243,7 @@ jobs:
             -clusters 1 -replicas 3 -users 4 -external-users 1 -buckets 4 \
             -image "$RIAK_IMG" -storage-class standard \
             -dist-tls=${{ matrix.dist == 'tls' }} \
-            -monitoring=${{ !startsWith(matrix.riak.riak_version, '3.4.') }} -scrape-kind None \
+            -monitoring=${{ !startsWith(matrix.riak_version, '3.4.') }} -scrape-kind None \
             -stress -stress-duration 30s -stress-clients 1 -stress-threads 4 \
             -mutate -delete-users-every 2 \
             -timeout 15m -verify-timeout 5m -keep
@@ -265,7 +265,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: multi-node-${{ matrix.riak.riak_version }}-${{ matrix.dist }}-${{ matrix.arch }}
+          name: multi-node-${{ matrix.riak_version }}-${{ matrix.dist }}-${{ matrix.arch }}
           path: /tmp/diag
           retention-days: 7
 
