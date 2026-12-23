@@ -19,6 +19,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -51,9 +53,19 @@ func operatorProblems(pods []corev1.Pod) []string {
 	return bad
 }
 
+// riakOperatorPods drops the pods of other operators: control-plane=controller-manager is
+// kubebuilder's default label, so on a cluster like OKD many have it.
+func riakOperatorPods(pods []corev1.Pod) []corev1.Pod {
+	return slices.DeleteFunc(pods, func(p corev1.Pod) bool {
+		return !slices.ContainsFunc(p.Spec.Containers, func(c corev1.Container) bool {
+			return strings.Contains(c.Image, "openriak-operator")
+		})
+	})
+}
+
 // verifyOperatorHealthy finds the operator pods (label control-plane=controller-manager,
-// in -operator-namespace or any namespace) and fails if they restarted or are
-// not running.
+// in -operator-namespace or, by image name, in any namespace) and fails if they restarted
+// or are not running.
 func verifyOperatorHealthy(ctx context.Context, c client.Client, o opts) error {
 	pods := &corev1.PodList{}
 	opts := []client.ListOption{client.MatchingLabels{"control-plane": "controller-manager"}}
@@ -62,6 +74,9 @@ func verifyOperatorHealthy(ctx context.Context, c client.Client, o opts) error {
 	}
 	if err := c.List(ctx, pods, opts...); err != nil {
 		return fmt.Errorf("list operator pods: %w", err)
+	}
+	if o.operatorNamespace == "" {
+		pods.Items = riakOperatorPods(pods.Items)
 	}
 	if len(pods.Items) == 0 {
 		fmt.Println("operator health: no pod with control-plane=controller-manager found; skipping (set -operator-namespace)")

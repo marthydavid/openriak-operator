@@ -24,7 +24,7 @@ The image for Riak pods is resolved in this order:
 2. The operator's `--riak-image` flag
 3. The built-in default (`ghcr.io/marthydavid/riak:3.2.6`)
 
-Published operand variants, all amd64 + arm64: `riak:3.0.16`, `riak:3.2.6` (the default) and
+Published operand variants, amd64 + arm64: `riak:3.0.16` (amd64 only), `riak:3.2.6` (the default) and
 `riak:3.4.2`. Only 3.4.2 has the fixes for the December 2026 Riak CVEs, see
 [Security of the Riak images](security.md). Minor aliases `3.0`/`3.2`/`3.4` exist. amd64
 images are RHEL-UBI-based; arm64 images use Amazon Linux with upstream's Graviton builds, or UBI for 3.4.2.

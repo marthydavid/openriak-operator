@@ -141,7 +141,7 @@ All images are published to **GitHub Container Registry** under `ghcr.io/marthyd
 | Image | Registry path | Base |
 |-------|--------------|------|
 | Operator | `ghcr.io/marthydavid/openriak-operator:<tag>` | Go 1.27 / alpine |
-| Riak KV 3.0 | `ghcr.io/marthydavid/riak:3.0.16` (alias `3.0`) | amd64: UBI8/el8 OTP22.3; arm64: AL2/graviton3 OTP22 |
+| Riak KV 3.0 | `ghcr.io/marthydavid/riak:3.0.16` (alias `3.0`) | amd64 only: UBI8/el8 OTP22.3 |
 | Riak KV 3.2 (default, `latest`) | `ghcr.io/marthydavid/riak:3.2.6` (alias `3.2`) | amd64: UBI8/el8 OTP24; arm64: AL2023/graviton2 OTP24 |
 | Riak KV 3.4 | `ghcr.io/marthydavid/riak:3.4.2` (alias `3.4`) | UBI9 OTP26, both architectures; RPM compiled from source (`images/riak/source`) because upstream has no 3.4.2 package yet |
 
@@ -153,7 +153,10 @@ compiled from the pinned upstream commit instead (`source_commit` in `images/ria
 upstream follows by branch pinned in `images/riak/source/pins.txt`, unreleased fixes in `images/riak/source/patches`).
 Go back to upstream RPMs only once they contain those patches: plain 3.4.2 cannot create a bucket type without a data type.
 `images/riak/build.sh <version>` builds any version locally. `images/riak/versions.json` is the single list of
-published versions, read by the build, e2e and security workflows. 3.0.18 is ubuntu-only upstream, hence 3.0.16. amzn2 (3.0.x arm64) needs
+published versions, read by the build, e2e and security workflows. 3.0.18 is ubuntu-only upstream, hence 3.0.16.
+3.0.16 has no arm64 image: with `tls.distribution` two of its nodes stop answering each other under load, every time
+(`test/scale -dist-tls -stress`; its Graviton package has OTP 22.3.4, the amd64 one 22.3). To publish an architecture,
+add it to `platforms`; every workflow follows. amzn2 (3.0.x arm64) needs
 openssl11-libs for the libcrypto.so.1.1 the Graviton build links.
 Publishing: `build-riak.yml` and `build-operator.yml` build natively per architecture, run the image, push that same
 image and only then create the multi-arch tags (`publish` job, needs all of them). Never add a step that rebuilds for
