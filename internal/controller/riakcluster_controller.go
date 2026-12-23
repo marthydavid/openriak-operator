@@ -77,9 +77,11 @@ type RiakClusterReconciler struct {
 // +kubebuilder:rbac:groups=policy,resources=poddisruptionbudgets,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=core,resources=services,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=core,resources=configmaps,verbs=get;list;watch;create;update;patch;delete
-// +kubebuilder:rbac:groups=core,resources=pods,verbs=get;list;watch
+// +kubebuilder:rbac:groups=apps,resources=controllerrevisions,verbs=get
+// +kubebuilder:rbac:groups=core,resources=pods,verbs=get;list;watch;patch
+// +kubebuilder:rbac:groups=core,resources=pods/resize,verbs=update
 // +kubebuilder:rbac:groups=core,resources=secrets,verbs=get;create;update
-// +kubebuilder:rbac:groups=core,resources=persistentvolumeclaims,verbs=get;list;watch
+// +kubebuilder:rbac:groups=core,resources=persistentvolumeclaims,verbs=get;list;watch;patch
 // +kubebuilder:rbac:groups=core,resources=pods/exec,verbs=get;create
 // +kubebuilder:rbac:groups=cert-manager.io,resources=certificates,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=monitoring.coreos.com,resources=servicemonitors,verbs=get;list;watch;create;update;patch;delete
@@ -162,6 +164,11 @@ func (r *RiakClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 			log.Error(updateErr, "failed to update cluster status")
 		}
 		return ctrl.Result{}, err
+	}
+
+	// Grow the data volumes when spec.storageSize was raised. Not fatal: retried on the next requeue.
+	if err := r.reconcileVolumeSize(ctx, cluster); err != nil {
+		log.Error(err, "failed to reconcile the size of the data volumes")
 	}
 
 	// Create Service
@@ -265,11 +272,6 @@ func (r *RiakClusterReconciler) reconcileStatefulSet(ctx context.Context, cluste
 	pullPolicy := cluster.Spec.ImagePullPolicy
 	if pullPolicy == "" {
 		pullPolicy = corev1.PullIfNotPresent
-	}
-
-	storageSize := resource.MustParse(defaultStorageSize)
-	if cluster.Spec.StorageSize != nil {
-		storageSize = *cluster.Spec.StorageSize
 	}
 
 	// Build environment variables from RiakConfig
@@ -417,26 +419,6 @@ func (r *RiakClusterReconciler) reconcileStatefulSet(ctx context.Context, cluste
 		},
 	}
 
-	// A PersistentVolumeClaim template is used only for durable storage; ephemeral
-	// clusters get their emptyDir "data" volume from podVolumes above instead.
-	var volumeClaimTemplates []corev1.PersistentVolumeClaim
-	if !cluster.Spec.EphemeralStorage {
-		volumeClaimTemplates = []corev1.PersistentVolumeClaim{
-			{
-				ObjectMeta: metav1.ObjectMeta{Name: "data"},
-				Spec: corev1.PersistentVolumeClaimSpec{
-					AccessModes:      []corev1.PersistentVolumeAccessMode{corev1.ReadWriteOnce},
-					StorageClassName: &cluster.Spec.StorageClassName,
-					Resources: corev1.VolumeResourceRequirements{
-						Requests: corev1.ResourceList{
-							corev1.ResourceStorage: storageSize,
-						},
-					},
-				},
-			},
-		}
-	}
-
 	// StatefulSet.spec.volumeClaimTemplates is immutable, so toggling
 	// EphemeralStorage on an existing cluster (durable↔ephemeral) can never take
 	// effect: CreateOrUpdate would loop forever on a "Forbidden: updates to
@@ -461,6 +443,7 @@ func (r *RiakClusterReconciler) reconcileStatefulSet(ctx context.Context, cluste
 		// sts holds the live object here; capture what the rollout needs before the spec is
 		// replaced below.
 		partition := stsPartition(sts, cluster.Spec.Size)
+		claims := dataVolumeClaimTemplates(cluster, sts)
 		sts.Spec = appsv1.StatefulSetSpec{
 			UpdateStrategy: appsv1.StatefulSetUpdateStrategy{
 				Type:          appsv1.RollingUpdateStatefulSetStrategyType,
@@ -542,7 +525,7 @@ func (r *RiakClusterReconciler) reconcileStatefulSet(ctx context.Context, cluste
 					Affinity:                      riakAffinity(cluster),
 				},
 			},
-			VolumeClaimTemplates: volumeClaimTemplates,
+			VolumeClaimTemplates: claims,
 		}
 
 		return controllerutil.SetControllerReference(cluster, sts, r.Scheme)

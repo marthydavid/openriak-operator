@@ -23,8 +23,9 @@ Without it, pods fail with `Permission denied` on `/var/lib/riak/sys.config`.
 ## Operator permissions
 
 The operator's ClusterRole covers its three CRDs (+ status/finalizers), StatefulSets, Services,
-ConfigMaps, Pods (read), PVCs (read), cert-manager `Certificates`, Prometheus `ServiceMonitors`,
-and **`pods/exec` get and create** — Riak administration (`riak-admin`) is run inside the Riak pods through
+ConfigMaps, NetworkPolicies, Pods, PVCs, cert-manager `Certificates`, Prometheus `ServiceMonitors`,
+and resizing pods (`pods/resize`, and `patch` on pods to record the new revision) and PVCs (`patch`), and
+**`pods/exec` get and create** — Riak administration (`riak-admin`) is run inside the Riak pods through
 the Kubernetes exec API. If you restrict exec in your cluster (for example with admission policies),
 allow the operator's ServiceAccount.
 The operator execs over WebSockets (`get` opens the connection, Kubernetes 1.35+ also checks `create`)
@@ -46,6 +47,7 @@ and falls back to SPDY, with a log line, when the API server or a proxy refuses 
 - Each pod gets a PVC `data-<pod>`; choose `storageClassName` and `storageSize` (default `10Gi`).
 - Use a class with `volumeBindingMode: WaitForFirstConsumer` on multi-zone clusters so volumes land
   where pods are scheduled.
+- Prefer a class with `allowVolumeExpansion: true`, so `storageSize` can be raised later.
 - Local-path provisioners (kind, k3s) are fine for development only.
 
 ## CPU architecture

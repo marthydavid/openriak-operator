@@ -169,6 +169,18 @@ func (r *RiakClusterReconciler) reconcileRollout(ctx context.Context, cluster *r
 		r.markBlocked(cluster, "Paused", "the rollout is paused (spec.rollout.paused)", false)
 		return nil
 	}
+	// Nothing restarted yet: a change of CPU or memory alone may need no restart at all. It does
+	// not wait for a settled cluster, because more memory may be what a node needs to recover.
+	if partition >= replicas {
+		outcome, message, err := r.resizeInPlace(ctx, cluster, sts, pods)
+		if err != nil {
+			return err
+		}
+		if outcome != resizeNotPossible {
+			r.reportResize(cluster, outcome, message)
+			return nil
+		}
+	}
 	if blocked == "" {
 		if settled, why := r.clusterSettled(ctx, cluster, pods); !settled {
 			blocked = why
