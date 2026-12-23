@@ -18,6 +18,7 @@ package v1
 
 import (
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -133,6 +134,35 @@ type RiakClusterSpec struct {
 	// nodes at once. Enabled by default.
 	// +optional
 	PodDisruptionBudget *PodDisruptionBudgetConfig `json:"podDisruptionBudget,omitempty"`
+
+	// NetworkPolicy controls who can connect to the Riak pods. By default the operator creates a
+	// NetworkPolicy that leaves the client ports open and closes the node-to-node ports (Erlang
+	// distribution, epmd, handoff) to everything but the cluster's own pods. It has an effect only
+	// on clusters whose network plugin enforces NetworkPolicies.
+	// +optional
+	NetworkPolicy *NetworkPolicyConfig `json:"networkPolicy,omitempty"`
+}
+
+// NetworkPolicyConfig configures the NetworkPolicy of a RiakCluster.
+type NetworkPolicyConfig struct {
+	// Enabled creates the NetworkPolicy. Defaults to true. NetworkPolicies add up, so to open
+	// another port (for example 9080 for riak_repl multi-datacenter replication) keep this on and
+	// add a NetworkPolicy of your own that selects the same pods.
+	// +kubebuilder:default=true
+	// +optional
+	Enabled *bool `json:"enabled,omitempty"`
+
+	// ClientsFrom lists who may connect to the client ports: protobuf (8087), HTTP (8098) and
+	// HTTPS (8443). Everyone may when it is empty. Restricting it is the only protection against
+	// vulnerabilities that Riak exposes before authentication.
+	// +optional
+	ClientsFrom []networkingv1.NetworkPolicyPeer `json:"clientsFrom,omitempty"`
+
+	// MetricsFrom lists who may connect to the metrics exporter (7979), normally Prometheus.
+	// Everyone may when it is empty. Set it together with ClientsFrom: the exporter fetches
+	// whatever URL its caller asks for, so it can be used to reach the node's HTTP port.
+	// +optional
+	MetricsFrom []networkingv1.NetworkPolicyPeer `json:"metricsFrom,omitempty"`
 }
 
 // RolloutConfig tunes the operator-driven rolling restart.

@@ -1,0 +1,193 @@
+/*
+Copyright 2026 OpenRiak Contributors.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"context"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	riakv1 "github.com/marthydavid/openriak-operator/api/v1"
+)
+
+var _ = Describe("isolation of the node-to-node ports", func() {
+	ctx := context.Background()
+	newCluster := func(name string, spec riakv1.RiakClusterSpec) (*RiakClusterReconciler, *riakv1.RiakCluster) {
+		spec.Size = 3
+		c := &riakv1.RiakCluster{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"}, Spec: spec}
+		Expect(k8sClient.Create(ctx, c)).To(Succeed())
+		DeferCleanup(func() {
+			_ = k8sClient.Delete(ctx, c)
+			for _, o := range []client.Object{
+				&appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"}},
+				&networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"}},
+				&corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: erlangCookieSecretName(name), Namespace: "default"}},
+			} {
+				_ = k8sClient.Delete(ctx, o)
+			}
+		})
+		return &RiakClusterReconciler{Client: k8sClient, Scheme: k8sClient.Scheme()}, c
+	}
+	cookieEnv := func(name string) *corev1.EnvVar {
+		sts := &appsv1.StatefulSet{}
+		Expect(k8sClient.Get(ctx, client.ObjectKey{Name: name, Namespace: "default"}, sts)).To(Succeed())
+		for _, e := range sts.Spec.Template.Spec.Containers[0].Env {
+			if e.Name == erlangCookieEnv {
+				return &e
+			}
+		}
+		return nil
+	}
+	secretKey := func(name string) client.ObjectKey {
+		return client.ObjectKey{Name: erlangCookieSecretName(name), Namespace: "default"}
+	}
+
+	Describe("Erlang cookie", func() {
+		It("gives a new cluster a random cookie and never changes it", func() {
+			r, c := newCluster("cookie-new", riakv1.RiakClusterSpec{})
+			Expect(r.reconcileStatefulSet(ctx, c)).To(Succeed())
+
+			first := &corev1.Secret{}
+			Expect(k8sClient.Get(ctx, secretKey(c.Name), first)).To(Succeed())
+			Expect(first.Data[erlangCookieKey]).To(HaveLen(64))
+			Expect(metav1.IsControlledBy(first, c)).To(BeTrue())
+			Expect(cookieEnv(c.Name).ValueFrom.SecretKeyRef.Name).To(Equal(first.Name))
+
+			Expect(r.reconcileStatefulSet(ctx, c)).To(Succeed())
+			again := &corev1.Secret{}
+			Expect(k8sClient.Get(ctx, secretKey(c.Name), again)).To(Succeed())
+			Expect(again.Data).To(Equal(first.Data))
+		})
+
+		It("leaves a cluster from an older operator on the cookie it runs with", func() {
+			r, c := newCluster("cookie-old", riakv1.RiakClusterSpec{})
+			Expect(r.reconcileStatefulSet(ctx, c)).To(Succeed())
+			sts := &appsv1.StatefulSet{}
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(c), sts)).To(Succeed())
+			env := sts.Spec.Template.Spec.Containers[0].Env
+			kept := env[:0:0]
+			for _, e := range env {
+				if e.Name != erlangCookieEnv {
+					kept = append(kept, e)
+				}
+			}
+			sts.Spec.Template.Spec.Containers[0].Env = kept
+			Expect(k8sClient.Update(ctx, sts)).To(Succeed())
+			Expect(k8sClient.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{
+				Name: erlangCookieSecretName(c.Name), Namespace: "default"}})).To(Succeed())
+
+			Expect(r.reconcileStatefulSet(ctx, c)).To(Succeed())
+			Expect(cookieEnv(c.Name)).To(BeNil())
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, secretKey(c.Name), &corev1.Secret{}))).To(BeTrue())
+		})
+
+		It("refuses to touch a running cluster whose cookie Secret is gone or empty", func() {
+			r, c := newCluster("cookie-lost", riakv1.RiakClusterSpec{})
+			Expect(r.reconcileStatefulSet(ctx, c)).To(Succeed())
+			secret := &corev1.Secret{}
+			Expect(k8sClient.Get(ctx, secretKey(c.Name), secret)).To(Succeed())
+
+			secret.Data = nil
+			Expect(k8sClient.Update(ctx, secret)).To(Succeed())
+			Expect(r.reconcileStatefulSet(ctx, c)).To(MatchError(ContainSubstring("has no key")))
+
+			Expect(k8sClient.Delete(ctx, secret)).To(Succeed())
+			Expect(r.reconcileStatefulSet(ctx, c)).To(MatchError(ContainSubstring("is missing")))
+			Expect(cookieEnv(c.Name)).NotTo(BeNil(), "the pod template must stay as it is")
+		})
+
+		It("stays out of the way when riakConfig sets distributed_cookie", func() {
+			r, c := newCluster("cookie-own", riakv1.RiakClusterSpec{RiakConfig: map[string]string{distributedCookieConf: "mine"}})
+			Expect(r.reconcileStatefulSet(ctx, c)).To(Succeed())
+			Expect(cookieEnv(c.Name)).To(BeNil())
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, secretKey(c.Name), &corev1.Secret{}))).To(BeTrue())
+		})
+	})
+
+	Describe("NetworkPolicy", func() {
+		get := func(name string) (*networkingv1.NetworkPolicy, error) {
+			np := &networkingv1.NetworkPolicy{}
+			return np, k8sClient.Get(ctx, client.ObjectKey{Name: name, Namespace: "default"}, np)
+		}
+		portsOf := func(rule networkingv1.NetworkPolicyIngressRule) []int {
+			out := make([]int, 0, len(rule.Ports))
+			for _, p := range rule.Ports {
+				out = append(out, p.Port.IntValue())
+			}
+			return out
+		}
+
+		It("opens every port to the cluster's pods and only the client ports to others", func() {
+			r, c := newCluster("np-default", riakv1.RiakClusterSpec{})
+			Expect(r.reconcileNetworkPolicy(ctx, c)).To(Succeed())
+			np, err := get(c.Name)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(np.Spec.PolicyTypes).To(ConsistOf(networkingv1.PolicyTypeIngress))
+			Expect(np.Spec.Ingress).To(HaveLen(2))
+			Expect(np.Spec.Ingress[0].Ports).To(BeEmpty())
+			Expect(np.Spec.Ingress[0].From).To(HaveLen(1))
+			Expect(np.Spec.Ingress[0].From[0].PodSelector.MatchLabels).To(Equal(
+				map[string]string{"app": "riak", "cluster": c.Name}))
+			Expect(np.Spec.Ingress[1].From).To(BeEmpty())
+			Expect(portsOf(np.Spec.Ingress[1])).To(Equal([]int{8087, 8098}))
+
+			before := np.ResourceVersion
+			Expect(r.reconcileNetworkPolicy(ctx, c)).To(Succeed())
+			np, err = get(c.Name)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(np.ResourceVersion).To(Equal(before), "an unchanged policy must not be rewritten every 10 s")
+		})
+
+		It("adds the HTTPS and metrics ports and limits them to clientsFrom and metricsFrom", func() {
+			peer := networkingv1.NetworkPolicyPeer{PodSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"app": "shop"}}}
+			prometheus := networkingv1.NetworkPolicyPeer{NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"name": "monitoring"}}}
+			r, c := newCluster("np-clients", riakv1.RiakClusterSpec{
+				TLS:        &riakv1.TLSConfig{Enabled: true},
+				Monitoring: &riakv1.MonitoringConfig{Enabled: true},
+				NetworkPolicy: &riakv1.NetworkPolicyConfig{
+					ClientsFrom: []networkingv1.NetworkPolicyPeer{peer},
+					MetricsFrom: []networkingv1.NetworkPolicyPeer{prometheus},
+				},
+			})
+			Expect(r.reconcileNetworkPolicy(ctx, c)).To(Succeed())
+			np, err := get(c.Name)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(np.Spec.Ingress).To(HaveLen(3))
+			Expect(portsOf(np.Spec.Ingress[1])).To(Equal([]int{8087, 8098, 8443}))
+			Expect(np.Spec.Ingress[1].From).To(Equal([]networkingv1.NetworkPolicyPeer{peer}))
+			Expect(portsOf(np.Spec.Ingress[2])).To(Equal([]int{7979}))
+			Expect(np.Spec.Ingress[2].From).To(Equal([]networkingv1.NetworkPolicyPeer{prometheus}))
+		})
+
+		It("is removed when disabled", func() {
+			r, c := newCluster("np-off", riakv1.RiakClusterSpec{})
+			Expect(r.reconcileNetworkPolicy(ctx, c)).To(Succeed())
+			c.Spec.NetworkPolicy = &riakv1.NetworkPolicyConfig{Enabled: ptr(false)}
+			Expect(r.reconcileNetworkPolicy(ctx, c)).To(Succeed())
+			_, err := get(c.Name)
+			Expect(apierrors.IsNotFound(err)).To(BeTrue())
+			Expect(r.reconcileNetworkPolicy(ctx, c)).To(Succeed(), "removing it twice is fine")
+		})
+	})
+})

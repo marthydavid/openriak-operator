@@ -37,8 +37,9 @@ and falls back to SPDY, with a log line, when the API server or a proxy refuses 
   `LoadBalancer`/`NodePort` Service of your own selecting the cluster's pods (label `cluster: <name>`),
   or through a TCP-capable gateway. Terminate mTLS in Riak: do not offload TLS in front of it, or the
   client certificate never reaches Riak.
-- NetworkPolicies must allow node-to-node traffic within the cluster (the headless Service) and the
-  operator reaching pods through the API server only (exec uses the API server, not pod IPs).
+- The operator creates a NetworkPolicy that lets only the cluster's own pods reach the node-to-node ports,
+  see [Network isolation](../security.md#network-isolation). The operator itself needs no access to pod IPs:
+  exec goes through the API server.
 
 ## Storage
 
