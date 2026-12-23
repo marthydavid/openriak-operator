@@ -33,3 +33,16 @@ func TestOperatorProblems(t *testing.T) {
 		t.Fatalf("a pod that is not Running must be reported: %v", bad)
 	}
 }
+
+func TestRiakOperatorPods(t *testing.T) {
+	pod := func(image string) corev1.Pod {
+		return corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{{Image: image}}}}
+	}
+	got := riakOperatorPods([]corev1.Pod{
+		pod("quay.io/metallb/metallb-operator:v0.15"),
+		pod("ghcr.io/marthydavid/openriak-operator@sha256:abc"),
+	})
+	if len(got) != 1 || got[0].Spec.Containers[0].Image != "ghcr.io/marthydavid/openriak-operator@sha256:abc" {
+		t.Errorf("want only the Riak operator's pod, got %v", got)
+	}
+}

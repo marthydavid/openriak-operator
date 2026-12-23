@@ -138,7 +138,7 @@ spec:
 
   # Container image (optional; defaults to ghcr.io/marthydavid/riak:3.2.6).
   # Published variants (minor aliases 3.0/3.2/3.4 also exist):
-  #   3.0.16, 3.2.6, 3.4.2 — all multi-arch (amd64+arm64). Only 3.4.2 has the fixes for
+  #   3.0.16 (amd64), 3.2.6 and 3.4.2 (amd64+arm64). Only 3.4.2 has the fixes for
   #   the December 2026 Riak CVEs, see docs/security.md.
   image: ghcr.io/marthydavid/riak:3.2.6
   imagePullPolicy: IfNotPresent
