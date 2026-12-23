@@ -708,6 +708,11 @@ func (in *RolloutConfig) DeepCopyInto(out *RolloutConfig) {
 		*out = new(bool)
 		**out = **in
 	}
+	if in.InPlaceResize != nil {
+		in, out := &in.InPlaceResize, &out.InPlaceResize
+		*out = new(bool)
+		**out = **in
+	}
 	if in.StallTimeout != nil {
 		in, out := &in.StallTimeout, &out.StallTimeout
 		*out = new(metav1.Duration)

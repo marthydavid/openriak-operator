@@ -41,10 +41,13 @@ type RiakClusterSpec struct {
 	// Resources specifies compute resources for each Riak node.
 	Resources *corev1.ResourceRequirements `json:"resources,omitempty"`
 
-	// StorageClassName for persistent volumes.
+	// StorageClassName for persistent volumes. The cluster's default StorageClass is used when
+	// it is empty. It cannot be changed on an existing cluster.
 	StorageClassName string `json:"storageClassName,omitempty"`
 
-	// StorageSize is the size of storage for each Riak node (e.g., 10Gi).
+	// StorageSize is the size of storage for each Riak node (e.g., 10Gi). Raising it expands the
+	// volumes of a running cluster if their StorageClass has allowVolumeExpansion; volumes cannot
+	// shrink. The StorageResized condition reports progress and problems.
 	StorageSize *resource.Quantity `json:"storageSize,omitempty"`
 
 	// EphemeralStorage, when true, backs each Riak node's data directory with an
@@ -174,6 +177,15 @@ type RolloutConfig struct {
 	// +kubebuilder:default=true
 	// +optional
 	WaitForTransfers *bool `json:"waitForTransfers,omitempty"`
+
+	// InPlaceResize lets the operator apply a change of spec.resources to the running pods
+	// instead of restarting them, on Kubernetes 1.33 and later. It restarts them after all when
+	// that is not possible, for example when the change would alter the pods' QoS class. Riak and
+	// Erlang size some things only at start (scheduler threads, the leveldb cache), so set this
+	// to false if a change must reach those. Defaults to true.
+	// +kubebuilder:default=true
+	// +optional
+	InPlaceResize *bool `json:"inPlaceResize,omitempty"`
 
 	// Paused stops the rollout after the node being restarted: no further node is restarted until
 	// it is set back to false.

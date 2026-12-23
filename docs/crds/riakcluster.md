@@ -67,9 +67,9 @@ spec:
 | `size` | int, 1–999 | **required** | Number of Riak nodes |
 | `image` | string | operator `--riak-image` (`ghcr.io/marthydavid/riak:3.2.6`) | Riak image. Changing it rolls the StatefulSet |
 | `imagePullPolicy` | string | Kubernetes default | `Always`, `IfNotPresent`, `Never` |
-| `resources` | ResourceRequirements | operator default (1 CPU / 2Gi requests) | Per-node CPU/memory |
+| `resources` | ResourceRequirements | operator default (1 CPU / 2Gi requests) | Per-node CPU/memory. Changed without a restart where possible, see [Changing CPU and memory](#changing-cpu-and-memory) |
 | `storageClassName` | string | cluster default class | StorageClass of the data PVCs |
-| `storageSize` | quantity | `10Gi` | Size of each node's data volume |
+| `storageSize` | quantity | `10Gi` | Size of each node's data volume. Can be raised later, see [Storage](#storage) |
 | `ephemeralStorage` | bool | `false` | Use an `emptyDir` instead of a PVC. **Data is lost on pod restart** |
 | `riakConfig` | map[string]string | — | Any `riak.conf` key; see [below](#riak-configuration) |
 | `tls.enabled` | bool | `false` | Enable TLS (HTTPS + protobuf TLS). The node certificate comes from cert-manager |
@@ -85,6 +85,7 @@ spec:
 | `nodeSelector` | map | — | Restrict nodes the pods can schedule on |
 | `podAntiAffinity` | `Required` \| `Preferred` \| `None` | `Required` | How Riak pods spread over Kubernetes nodes; see [below](#running-more-riak-nodes-than-kubernetes-nodes) |
 | `rollout.waitForTransfers` | bool | `true` | Wait for `riak-admin transfers` to report no active or pending transfers before restarting the next node; see [Rolling updates](#rolling-updates) |
+| `rollout.inPlaceResize` | bool | `true` | Apply a change of `resources` to the running pods instead of restarting them |
 | `rollout.paused` | bool | `false` | Stop the rollout after the node being restarted |
 | `rollout.stallTimeout` | duration | `30m` | After this long waiting, the `RolloutStalled` condition is set (the rollout keeps waiting) |
 | `terminationGracePeriodSeconds` | int, ≥ 30 | `300` | How long a Riak pod gets to stop cleanly before it is killed |
@@ -176,6 +177,11 @@ RKE2 with a CSI class were not run.
   mounted at `/var/lib/riak`.
 - **Ephemeral:** `ephemeralStorage: true` uses an `emptyDir`; `storageClassName` and `storageSize`
   are ignored. Meant for tests, CI and clusters without a provisioner.
+- **Growing:** raise `storageSize` and the operator expands the volumes of the running nodes, if their
+  StorageClass has `allowVolumeExpansion: true`. Volumes cannot shrink. While volumes are growing, or when
+  they cannot, the `StorageResized` condition is `False` and says why; it disappears once every volume has
+  the requested size. Nodes added later start with the original size and are expanded right away.
+- `storageClassName` cannot be changed on an existing cluster; the volumes keep their class.
 - **The mode is immutable.** Flipping an existing cluster between durable and ephemeral is rejected
   to protect your data — recreate the cluster instead.
 
@@ -276,10 +282,37 @@ Status is recomputed from live pods, PVCs and certificates about every 10 second
 
 ## Scaling and updates
 
-- Change `spec.size` to add or remove nodes.
-- Changing `image`, `riakConfig`, `resources`, `tls` or anything else in the pod template triggers a
+- Raise `spec.size` to add nodes; the operator joins them to the ring.
+- **Do not lower `spec.size` on a cluster with data.** The operator does not run `riak-admin cluster leave`,
+  so the removed nodes never hand over their partitions and the ring keeps waiting for them. First run
+  `cluster leave` on the highest-numbered nodes, then `cluster plan` and `cluster commit`, wait until
+  `riak-admin transfers` is idle, and only then lower `spec.size`.
+- Changing `image`, `riakConfig`, `tls` or anything else in the pod template triggers a
   [rolling update](#rolling-updates).
+- Changing only `resources` usually [needs no restart](#changing-cpu-and-memory).
 - At fleet scale see [Scaling](../scaling.md).
+
+## Changing CPU and memory
+
+When `spec.resources` is the only thing that changed, the operator resizes the running pods (Kubernetes
+[in-place pod resize](https://kubernetes.io/docs/tasks/configure-pod-container/resize-container-resources/), on by default
+since 1.33 and stable in 1.35). No node restarts and no data moves. It works one node at a time and does not
+wait for a settled ring, because more memory may be just what a struggling node needs.
+
+The operator [restarts the nodes](#rolling-updates) instead when a resize is not possible: the change would
+alter the pods' QoS class (for example requests become equal to limits), the Kubernetes node can never fit the
+pod, or the API server is older than 1.33. If the node is only full for now, the operator waits and says so in
+`RolloutBlocked`.
+
+Know what a running Riak does with the new size:
+
+- **Memory limit:** in force at once, so raising it helps against OOM kills immediately. Caches that Riak sizes
+  at start, such as leveldb's, keep their size until the next restart.
+- **CPU:** the container may use more at once, but Erlang fixes its number of scheduler threads at start. A node
+  started with a limit of 2 CPUs does not make full use of 8 until it restarts.
+- **Less memory** can get a node OOM-killed. The operator stops at the first node that is not Ready.
+
+Set `spec.rollout.inPlaceResize: false` to always restart.
 
 ## Rolling updates
 

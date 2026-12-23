@@ -232,6 +232,19 @@ silently ran old code. Get the digest from the registry (`Accept: application/vn
 Apply the CRD from `config/crd/bases` first (server-side apply). A harness run that shows
 `clusters 0/3` for minutes is not slow: look at the pods, a crash loop shows within 2-3 minutes.
 
+## Changes that must not restart or split a cluster
+
+- `internal/controller/resize.go`: a revision that changes only the Riak container's resources is applied through
+  `pods/resize`, and the pod's `controller-revision-hash` label is then set to the new revision so the StatefulSet
+  controller completes the rollout. Never relabel a pod before its status shows the new resources.
+- `internal/controller/storage.go`: `volumeClaimTemplates` are immutable. Always write back the existing ones; the
+  size is changed on the PVCs.
+- `internal/controller/isolation.go`: the Erlang cookie of a running cluster must never change (nodes with different
+  cookies split the ring), so only a cluster without a StatefulSet gets a generated one.
+- The exporter must not get a Riak user: Riak checks no grants on the AAE fold endpoints (`/erase`), and the
+  exporter fetches any URL its caller names.
+- Live checks for these: `hack/e2e-resize.sh`, `hack/e2e-isolation.sh`, `hack/e2e-upgrade.sh`; CI runs all three.
+
 ## Finalizer Pattern
 
 Every controller follows this order in Reconcile:
