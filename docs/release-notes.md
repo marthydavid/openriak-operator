@@ -1,6 +1,9 @@
 # Release notes
 
-## Next operator release
+## Operator 1.4.0 / chart 1.4.0
+
+Metrics are encrypted on clusters with TLS, and a cluster no longer gets stuck while its nodes join. For metrics on Riak
+3.4 with Riak security on, you also need the [rebuilt image](#riak-image-342-rebuilt).
 
 !!! warning "Metrics move to HTTPS on clusters with TLS"
     Clusters with both `spec.tls` and `spec.monitoring` now serve their metrics over HTTPS. After the operator upgrade
@@ -26,6 +29,11 @@ the CRDs yourself, apply them before the operator.
 - A new or growing cluster could stay in `Creating` for good. Riak refuses to commit joins while its ring still settles;
   the operator ignored that and never tried again. It now does, and logs Riak's reply. A cluster stuck this way recovers
   after the upgrade.
+
+### Good to know
+
+- **Going back to 1.3.0** works. Clusters with both TLS and monitoring then restart once more, and their metrics are on
+  HTTP again.
 
 ## Riak image 3.4.2, rebuilt
 
