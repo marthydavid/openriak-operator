@@ -93,6 +93,7 @@ func (f *riakAdminRecorder) run(_ context.Context, _ string, args ...string) (st
 			f.inRing[i] = true
 		}
 		f.staged = map[int]bool{}
+		return "Cluster changes committed\n", nil
 	}
 	return "", nil
 }

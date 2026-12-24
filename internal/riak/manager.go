@@ -3,6 +3,7 @@ package riak
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/go-logr/logr"
@@ -44,7 +45,8 @@ func (m *Manager) GetClusterStatus(ctx context.Context, cluster *riakv1.RiakClus
 // joining node and then plans and commits once. Node names are read from
 // member-status rather than built from the pod name, so the cluster DNS domain
 // never has to be guessed. It is idempotent: a pod already in the seed's ring is
-// left alone, so it is safe to call on every reconcile.
+// left alone, so it is safe to call on every reconcile. A join that was staged but
+// not committed is committed by a later call.
 func (m *Manager) ReconcileMembership(ctx context.Context, cluster *riakv1.RiakCluster, podNames []string) (bool, error) {
 	seed := cluster.Name + "-0"
 	seedMembers, err := m.executor.MemberStatus(ctx, cluster.Namespace, seed, "riak")
@@ -75,9 +77,15 @@ func (m *Manager) ReconcileMembership(ctx context.Context, cluster *riakv1.RiakC
 			seed, strings.Join(seen, ", "))
 	}
 
-	joined := 0
+	uncommitted := false
 	for _, pod := range podNames {
 		if pod == seed {
+			continue
+		}
+		if slices.ContainsFunc(seedMembers, func(mem ClusterMember) bool {
+			return mem.Status == memberStatusJoining && strings.HasPrefix(mem.Node+".", "riak@"+pod+".")
+		}) {
+			uncommitted = true
 			continue
 		}
 		members, err := m.executor.MemberStatus(ctx, cluster.Namespace, pod, "riak")
@@ -94,19 +102,35 @@ func (m *Manager) ReconcileMembership(ctx context.Context, cluster *riakv1.RiakC
 		if err := m.executor.JoinCluster(ctx, cluster.Namespace, pod, "riak", seedNode); err != nil {
 			return false, fmt.Errorf("join %s: %w", pod, err)
 		}
-		joined++
+		uncommitted = true
 	}
 
-	if joined > 0 {
-		if _, err := m.executor.ExecuteRiakAdmin(ctx, cluster.Namespace, seed, "riak", "cluster", "plan"); err != nil {
-			return false, fmt.Errorf("cluster plan: %w", err)
-		}
-		if _, err := m.executor.ExecuteRiakAdmin(ctx, cluster.Namespace, seed, "riak", "cluster", "commit"); err != nil {
-			return false, fmt.Errorf("cluster commit: %w", err)
-		}
-		return false, nil // re-check on the next reconcile once the ring settles
+	if uncommitted {
+		// Re-check on the next reconcile once the ring settles.
+		return false, m.commitJoins(ctx, cluster.Namespace, seed)
 	}
 	return valid == len(podNames), nil
+}
+
+// commitJoins plans and commits the staged joins. Riak refuses both while the ring has not converged,
+// which is likely right after a join, and riak-admin exits 0 all the same: only its reply tells. The
+// caller tries again on the next reconcile.
+func (m *Manager) commitJoins(ctx context.Context, namespace, seed string) error {
+	plan, err := m.executor.ExecuteRiakAdmin(ctx, namespace, seed, "riak", "cluster", "plan")
+	if err != nil {
+		return fmt.Errorf("cluster plan: %w", err)
+	}
+	if strings.Contains(plan, "There are no staged changes") {
+		return nil // committed already, and the ring is about to show it
+	}
+	reply, err := m.executor.ExecuteRiakAdmin(ctx, namespace, seed, "riak", "cluster", "commit")
+	if err != nil {
+		return fmt.Errorf("cluster commit: %w", err)
+	}
+	if !strings.Contains(reply, "Cluster changes committed") {
+		return fmt.Errorf("riak has not committed the joins yet, trying again: %s", compactOutput(reply))
+	}
+	return nil
 }
 
 // ConfigureNode sets Riak configuration for a specific node.

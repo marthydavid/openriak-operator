@@ -279,6 +279,9 @@ func TestReconcileMembership_joinsStandaloneNodes(t *testing.T) {
 				}
 			}
 		}
+		if strings.HasSuffix(joined, "cluster commit") {
+			return "Cluster changes committed\n", nil
+		}
 		return "", nil
 	}
 	formed, err := newMembershipManager(runner).ReconcileMembership(
@@ -305,6 +308,75 @@ func TestReconcileMembership_joinsStandaloneNodes(t *testing.T) {
 	}
 	if joins != 2 || plan != 1 || commit != 1 {
 		t.Errorf("want 2 joins, 1 plan, 1 commit; got %d/%d/%d\n%s", joins, plan, commit, strings.Join(cmds, "\n"))
+	}
+}
+
+// Riak refuses a commit while the ring still converges from the joins, with exit status 0. The joins
+// then stay staged and the nodes already show up in the seed's ring, so nothing ever joined them again.
+func TestReconcileMembership_retriesRefusedCommit(t *testing.T) {
+	const separate, staged, committed = 0, 1, 2
+	state, refusals, joins, commits := separate, 2, 0, 0
+	runner := func(_ context.Context, _ string, args ...string) (string, error) {
+		cmd := strings.Join(args, " ")
+		switch {
+		case strings.Contains(cmd, "cluster join"):
+			joins++
+			state = staged
+			return "Success: staged join request\n", nil
+		case strings.HasSuffix(cmd, "cluster plan"):
+			if state != staged {
+				return "There are no staged changes\n", nil
+			}
+			return "=== Staged Changes ===\n", nil
+		case strings.HasSuffix(cmd, "cluster commit"):
+			commits++
+			if refusals > 0 {
+				refusals--
+				return "Cannot commit until cluster state has converged.\nCheck 'Ring Ready' in 'riak-admin ring_status'\n", nil
+			}
+			state = committed
+			return "Cluster changes committed\n", nil
+		case state == separate && strings.Contains(cmd, " riak-1 "):
+			return memberTable(nodeOf("riak-1")), nil
+		case state == separate:
+			return memberTable(nodeOf("riak-0")), nil
+		case state == staged:
+			return memberTable(nodeOf("riak-0")) + "joining     0.0%      --      " + nodeOf("riak-1") + "\n", nil
+		}
+		return memberTable(nodeOf("riak-0"), nodeOf("riak-1")), nil
+	}
+	m := newMembershipManager(runner)
+	for pass := 1; pass <= 4; pass++ {
+		formed, err := m.ReconcileMembership(context.Background(), membershipCluster(), []string{"riak-0", "riak-1"})
+		if refused := pass <= 2; refused != (err != nil) || refused && !strings.Contains(err.Error(), "has converged") {
+			t.Errorf("pass %d: the refusal must be reported, and only that: %v", pass, err)
+		}
+		if formed != (pass == 4) {
+			t.Errorf("pass %d: formed=%v", pass, formed)
+		}
+	}
+	if joins != 1 || commits != 3 {
+		t.Errorf("want 1 join and 3 commits, got %d and %d", joins, commits)
+	}
+}
+
+// A join in progress shows as "joining" for a moment after the commit: nothing is left to commit.
+func TestReconcileMembership_committedJoinIsNotCommittedAgain(t *testing.T) {
+	runner := func(_ context.Context, _ string, args ...string) (string, error) {
+		cmd := strings.Join(args, " ")
+		switch {
+		case strings.HasSuffix(cmd, "member-status"):
+			return memberTable(nodeOf("riak-0")) + "joining     0.0%     50.0%    " + nodeOf("riak-1") + "\n", nil
+		case strings.HasSuffix(cmd, "cluster plan"):
+			return "There are no staged changes\n", nil
+		}
+		t.Errorf("unexpected command: %s", cmd)
+		return "", nil
+	}
+	formed, err := newMembershipManager(runner).ReconcileMembership(
+		context.Background(), membershipCluster(), []string{"riak-0", "riak-1"})
+	if formed || err != nil {
+		t.Errorf("want formed=false without an error, got %v, %v", formed, err)
 	}
 }
 
