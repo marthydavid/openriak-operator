@@ -54,6 +54,8 @@ spec:
   isCA: true
   commonName: riak-ca
   secretName: riak-ca-secret
+  privateKey:
+    rotationPolicy: Never
   issuerRef:
     name: selfsigned
     kind: Issuer
@@ -66,6 +68,18 @@ metadata:
 spec:
   ca:
     secretName: riak-ca-secret
+```
+
+### The CA must keep its key
+
+cert-manager gives a renewed certificate a new private key by default, a CA too. The CA above and the node certificate it
+signs are created together with the same lifetime, so they also come up for renewal in the same second. If the node
+certificate is signed first, it belongs to a CA that no longer exists, and clients, or with `spec.tls.distribution` the
+nodes themselves, refuse each other. `rotationPolicy: Never` keeps the key, so old and new certificates stay valid
+whatever the order. Set it on existing clusters as well; it takes effect at the next renewal and restarts nothing:
+
+```bash
+kubectl patch certificate riak-ca --type merge -p '{"spec":{"privateKey":{"rotationPolicy":"Never"}}}'
 ```
 
 ## Cluster TLS (node certificate)
