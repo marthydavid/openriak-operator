@@ -88,6 +88,13 @@ func (f *riakAdminRecorder) run(_ context.Context, _ string, args ...string) (st
 		return out, nil
 	case strings.HasPrefix(cmd, "cluster join"):
 		f.staged[ordinal] = true
+	case cmd == "cluster plan":
+		rule := strings.Repeat("-", 79) + "\n"
+		out := "=== Staged Changes ===\nAction         Details(s)\n" + rule
+		for i := range f.staged {
+			out += "join           '" + f.node(i) + "'\n"
+		}
+		return out + rule, nil
 	case cmd == "cluster commit":
 		for i := range f.staged {
 			f.inRing[i] = true

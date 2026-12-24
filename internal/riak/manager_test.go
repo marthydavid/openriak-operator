@@ -254,6 +254,14 @@ func memberTable(nodes ...string) string {
 	return out
 }
 
+// planOf is the reply of `riak-admin cluster plan` for the given rows.
+func planOf(rows ...string) string {
+	rule := strings.Repeat("-", 79) + "\n"
+	return "=============================== Staged Changes ================================\n" +
+		"Action         Details(s)\n" + rule + strings.Join(rows, "\n") + "\n" + rule +
+		"\n\nNOTE: Applying these changes will result in 1 cluster transition\n\n" + memberTable(nodeOf("riak-0"))
+}
+
 func newMembershipManager(runner func(context.Context, string, ...string) (string, error)) *Manager {
 	return NewManager(newTestExecutor(runner), nil, logr.Discard())
 }
@@ -278,6 +286,9 @@ func TestReconcileMembership_joinsStandaloneNodes(t *testing.T) {
 					return memberTable(nodeOf(p)), nil
 				}
 			}
+		}
+		if strings.HasSuffix(joined, "cluster plan") {
+			return planOf("join           '"+nodeOf("riak-1")+"'", "join           '"+nodeOf("riak-2")+"'"), nil
 		}
 		if strings.HasSuffix(joined, "cluster commit") {
 			return "Cluster changes committed\n", nil
@@ -311,72 +322,124 @@ func TestReconcileMembership_joinsStandaloneNodes(t *testing.T) {
 	}
 }
 
-// Riak refuses a commit while the ring still converges from the joins, with exit status 0. The joins
-// then stay staged and the nodes already show up in the seed's ring, so nothing ever joined them again.
-func TestReconcileMembership_retriesRefusedCommit(t *testing.T) {
-	const separate, staged, committed = 0, 1, 2
-	state, refusals, joins, commits := separate, 2, 0, 0
-	runner := func(_ context.Context, _ string, args ...string) (string, error) {
-		cmd := strings.Join(args, " ")
-		switch {
-		case strings.Contains(cmd, "cluster join"):
-			joins++
-			state = staged
-			return "Success: staged join request\n", nil
-		case strings.HasSuffix(cmd, "cluster plan"):
-			if state != staged {
-				return "There are no staged changes\n", nil
-			}
-			return "=== Staged Changes ===\n", nil
-		case strings.HasSuffix(cmd, "cluster commit"):
-			commits++
-			if refusals > 0 {
-				refusals--
-				return "Cannot commit until cluster state has converged.\nCheck 'Ring Ready' in 'riak-admin ring_status'\n", nil
-			}
-			state = committed
-			return "Cluster changes committed\n", nil
-		case state == separate && strings.Contains(cmd, " riak-1 "):
-			return memberTable(nodeOf("riak-1")), nil
-		case state == separate:
-			return memberTable(nodeOf("riak-0")), nil
-		case state == staged:
-			return memberTable(nodeOf("riak-0")) + "joining     0.0%      --      " + nodeOf("riak-1") + "\n", nil
+// fakeRing plays a seed riak-0 and riak-1, which may be standalone or in the seed's ring.
+type fakeRing struct {
+	seed, peer       string // member-status as seen by riak-0 and riak-1
+	plan, commit     []string
+	joins, commits   int
+	onJoin, onCommit func(*fakeRing)
+}
+
+func (f *fakeRing) run(_ context.Context, _ string, args ...string) (string, error) {
+	next := func(replies *[]string) string {
+		r := (*replies)[0]
+		if len(*replies) > 1 {
+			*replies = (*replies)[1:]
 		}
-		return memberTable(nodeOf("riak-0"), nodeOf("riak-1")), nil
+		return r
 	}
-	m := newMembershipManager(runner)
-	for pass := 1; pass <= 4; pass++ {
-		formed, err := m.ReconcileMembership(context.Background(), membershipCluster(), []string{"riak-0", "riak-1"})
-		if refused := pass <= 2; refused != (err != nil) || refused && !strings.Contains(err.Error(), "has converged") {
-			t.Errorf("pass %d: the refusal must be reported, and only that: %v", pass, err)
+	cmd := strings.Join(args, " ")
+	switch {
+	case strings.Contains(cmd, "cluster join"):
+		f.joins++
+		if f.onJoin != nil {
+			f.onJoin(f)
 		}
-		if formed != (pass == 4) {
+		return "Success: staged join request\n", nil
+	case strings.HasSuffix(cmd, "cluster plan"):
+		return next(&f.plan), nil
+	case strings.HasSuffix(cmd, "cluster commit"):
+		f.commits++
+		r := next(&f.commit)
+		if f.onCommit != nil && strings.Contains(r, "committed") {
+			f.onCommit(f)
+		}
+		return r, nil
+	case strings.Contains(cmd, " riak-1 "):
+		return f.peer, nil
+	}
+	return f.seed, nil
+}
+
+func (f *fakeRing) reconcile() (bool, error) {
+	return newMembershipManager(f.run).ReconcileMembership(
+		context.Background(), membershipCluster(), []string{"riak-0", "riak-1"})
+}
+
+const committed = "Cluster changes committed\n"
+
+var (
+	joinRow      = "join           '" + nodeOf("riak-1") + "'"
+	joiningTable = memberTable(nodeOf("riak-0")) + "joining     0.0%      --      " + nodeOf("riak-1") + "\n"
+	formedTable  = memberTable(nodeOf("riak-0"), nodeOf("riak-1"))
+)
+
+// Riak refuses to plan and commit while the ring still converges from the joins, with exit status 0.
+// The nodes then already show up in the seed's ring, so nothing ever committed the joins.
+func TestReconcileMembership_retriesUntilRiakCommits(t *testing.T) {
+	f := &fakeRing{
+		seed: memberTable(nodeOf("riak-0")), peer: memberTable(nodeOf("riak-1")),
+		plan:     []string{"Cannot plan until cluster state has converged.\n", planOf(joinRow)},
+		commit:   []string{"Cannot commit until cluster state has converged.\n", committed},
+		onJoin:   func(f *fakeRing) { f.seed, f.peer = joiningTable, joiningTable },
+		onCommit: func(f *fakeRing) { f.seed, f.peer = formedTable, formedTable },
+	}
+	for pass, wantErr := range []string{"Cannot plan until", "Cannot commit until", "", ""} {
+		formed, err := f.reconcile()
+		if (err == nil) != (wantErr == "") || err != nil && !strings.Contains(err.Error(), wantErr) {
+			t.Errorf("pass %d: want error %q, got %v", pass, wantErr, err)
+		}
+		if formed != (pass == 3) {
 			t.Errorf("pass %d: formed=%v", pass, formed)
 		}
 	}
-	if joins != 1 || commits != 3 {
-		t.Errorf("want 1 join and 3 commits, got %d and %d", joins, commits)
+	if f.joins != 1 || f.commits != 2 {
+		t.Errorf("want 1 join and 2 commits, got %d and %d", f.joins, f.commits)
 	}
 }
 
-// A join in progress shows as "joining" for a moment after the commit: nothing is left to commit.
-func TestReconcileMembership_committedJoinIsNotCommittedAgain(t *testing.T) {
-	runner := func(_ context.Context, _ string, args ...string) (string, error) {
-		cmd := strings.Join(args, " ")
-		switch {
-		case strings.HasSuffix(cmd, "member-status"):
-			return memberTable(nodeOf("riak-0")) + "joining     0.0%     50.0%    " + nodeOf("riak-1") + "\n", nil
-		case strings.HasSuffix(cmd, "cluster plan"):
-			return "There are no staged changes\n", nil
-		}
-		t.Errorf("unexpected command: %s", cmd)
-		return "", nil
+// The seed has not heard of the join yet, or it is committed and shows as joining for a moment.
+func TestReconcileMembership_nothingStagedIsNoError(t *testing.T) {
+	f := &fakeRing{seed: joiningTable, peer: joiningTable, plan: []string{"There are no staged changes\n"}}
+	if formed, err := f.reconcile(); formed || err != nil || f.commits != 0 {
+		t.Errorf("want nothing to happen, got formed=%v, %v, %d commits", formed, err, f.commits)
 	}
-	formed, err := newMembershipManager(runner).ReconcileMembership(
-		context.Background(), membershipCluster(), []string{"riak-0", "riak-1"})
-	if formed || err != nil {
-		t.Errorf("want formed=false without an error, got %v, %v", formed, err)
+}
+
+// A commit applies the whole plan: changes a person staged, and joins of pods that are gone.
+func TestReconcileMembership_commitsOnlyItsOwnJoins(t *testing.T) {
+	for _, row := range []string{
+		"leave          '" + nodeOf("riak-0") + "'",
+		"force-replace  '" + nodeOf("riak-0") + "' with '" + nodeOf("riak-1") + "'",
+		"join           '" + nodeOf("riak-4") + "'",
+		"join           '" + nodeOf("riak-11") + "'",
+		"resize-ring    64 to 128 partitions",
+	} {
+		f := &fakeRing{seed: joiningTable, peer: joiningTable, plan: []string{planOf(joinRow, row)}, commit: []string{committed}}
+		formed, err := f.reconcile()
+		if formed || f.commits != 0 || err == nil || !strings.Contains(err.Error(), strings.Fields(row)[0]) ||
+			!strings.Contains(err.Error(), "cluster clear") {
+			t.Errorf("%s: want a refusal that names it, got formed=%v, %d commits, %v", row, formed, f.commits, err)
+		}
+	}
+}
+
+// A pod that lost its volume while joining is a ring of its own again: committing its old join would
+// report a formed cluster with one node outside.
+func TestReconcileMembership_joinsAgainAfterDataLoss(t *testing.T) {
+	f := &fakeRing{
+		seed: joiningTable, peer: memberTable(nodeOf("riak-1")), plan: []string{planOf(joinRow)}, commit: []string{committed},
+		onJoin: func(f *fakeRing) { f.peer = joiningTable },
+	}
+	if formed, err := f.reconcile(); formed || err != nil || f.joins != 1 || f.commits != 1 {
+		t.Errorf("want a new join and a commit, got formed=%v, %v, %d joins, %d commits", formed, err, f.joins, f.commits)
+	}
+}
+
+func TestParseMemberStatus_nodeWithLocation(t *testing.T) {
+	got := parseMemberStatus("valid     100.0%      --      " + nodeOf("riak-0") + " (rack 1)\n")
+	if len(got) != 1 || got[0].Node != nodeOf("riak-0") {
+		t.Errorf("a node with a location is still a member, got %v", got)
 	}
 }
 
