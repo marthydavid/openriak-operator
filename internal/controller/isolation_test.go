@@ -27,6 +27,7 @@ import (
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	riakv1 "github.com/marthydavid/openriak-operator/api/v1"
@@ -132,6 +133,21 @@ var _ = Describe("isolation of the node-to-node ports", func() {
 			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, secretKey(c.Name), &corev1.Secret{}))).To(BeTrue())
 		})
 
+		It("does not adopt the Secret of a deleted cluster of the same name", func() {
+			r, c := newCluster("cookie-recreated", riakv1.RiakClusterSpec{})
+			old := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: erlangCookieSecretName(c.Name), Namespace: "default",
+					OwnerReferences: []metav1.OwnerReference{{APIVersion: riakv1.GroupVersion.String(), Kind: "RiakCluster",
+						Name: c.Name, UID: "gone", Controller: ptr(true)}}},
+				Data: map[string][]byte{erlangCookieKey: []byte("old")},
+			}
+			Expect(k8sClient.Create(ctx, old)).To(Succeed())
+			Expect(r.reconcileStatefulSet(ctx, c)).To(MatchError(ContainSubstring("deleted cluster")))
+			Expect(k8sClient.Delete(ctx, old)).To(Succeed())
+			Expect(r.reconcileStatefulSet(ctx, c)).To(Succeed())
+			Expect(cookieEnv(c.Name)).NotTo(BeNil())
+		})
+
 		It("stays out of the way when riakConfig sets distributed_cookie", func() {
 			r, c := newCluster("cookie-own", riakv1.RiakClusterSpec{RiakConfig: map[string]string{distributedCookieConf: "mine"}})
 			Expect(r.reconcileStatefulSet(ctx, c)).To(Succeed())
@@ -226,43 +242,69 @@ var _ = Describe("isolation of the node-to-node ports", func() {
 			Expect(np.ResourceVersion).To(Equal(before.ResourceVersion))
 		})
 
-		It("does not widen what another policy allows on a cluster that already runs", func() {
-			r, c := newCluster("np-upgrade", riakv1.RiakClusterSpec{})
-			Expect(r.reconcileStatefulSet(ctx, c)).To(Succeed())
-			foreign("np-upgrade-other-pods", map[string]string{"app": "shop"})
-			mine := foreign("np-upgrade-mine", map[string]string{"cluster": c.Name})
-			Expect(r.reconcileNetworkPolicy(ctx, c)).To(Succeed())
-			_, err := get(c.Name)
-			Expect(apierrors.IsNotFound(err)).To(BeTrue())
-			Expect(condition(c).Reason).To(Equal("OtherPolicyFound"))
-			Expect(condition(c).Message).To(ContainSubstring(mine.Name))
+		It("does not open ports that another policy closes, unless the spec says so", func() {
+			r, c := newCluster("np-guarded", riakv1.RiakClusterSpec{Monitoring: &riakv1.MonitoringConfig{Enabled: true}})
+			foreign("np-guarded-other-pods", map[string]string{"app": "shop"})
+			mine := foreign("np-guarded-mine", map[string]string{"cluster": c.Name})
+			nodesOnly := func() {
+				GinkgoHelper()
+				Expect(r.reconcileNetworkPolicy(ctx, c)).To(Succeed())
+				np, err := get(c.Name)
+				Expect(err).NotTo(HaveOccurred())
+				Expect(np.Spec.Ingress).To(HaveLen(1))
+				Expect(np.Spec.Ingress[0].From[0].PodSelector.MatchLabels).To(Equal(riakPodLabels(c)))
+				Expect(condition(c).Reason).To(Equal("OtherPolicyFound"))
+				Expect(condition(c).Message).To(ContainSubstring(mine.Name))
+			}
+			nodesOnly()
 
-			c.Spec.NetworkPolicy = &riakv1.NetworkPolicyConfig{}
+			c.Spec.NetworkPolicy = &riakv1.NetworkPolicyConfig{Enabled: ptr(true)}
 			Expect(r.reconcileNetworkPolicy(ctx, c)).To(Succeed())
-			_, err = get(c.Name)
+			np, err := get(c.Name)
 			Expect(err).NotTo(HaveOccurred())
+			Expect(np.Spec.Ingress).To(HaveLen(3))
+			Expect(condition(c)).To(BeNil())
+
+			c.Spec.NetworkPolicy = nil
+			nodesOnly()
+
+			Expect(k8sClient.Delete(ctx, mine)).To(Succeed())
+			Expect(r.reconcileNetworkPolicy(ctx, c)).To(Succeed())
+			np, err = get(c.Name)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(np.Spec.Ingress).To(HaveLen(3))
 			Expect(condition(c)).To(BeNil())
 		})
 
-		It("covers running clusters without a policy, and new ones and its own whatever else there is", func() {
-			r, old := newCluster("np-old", riakv1.RiakClusterSpec{})
-			Expect(r.reconcileStatefulSet(ctx, old)).To(Succeed())
-			Expect(r.reconcileNetworkPolicy(ctx, old)).To(Succeed())
-			_, err := get(old.Name)
-			Expect(err).NotTo(HaveOccurred())
-
-			foreign("np-old-replication", map[string]string{"cluster": old.Name})
-			old.Spec.TLS = &riakv1.TLSConfig{Enabled: true}
-			Expect(r.reconcileNetworkPolicy(ctx, old)).To(Succeed())
-			np, err := get(old.Name)
-			Expect(err).NotTo(HaveOccurred())
-			Expect(portsOf(np.Spec.Ingress[1])).To(ContainElement(8443), "its own policy stays up to date")
-
-			r, c := newCluster("np-new", riakv1.RiakClusterSpec{})
-			foreign("np-new-deny", map[string]string{"cluster": c.Name})
+		It("takes back its own policy when that lost its owner", func() {
+			r, c := newCluster("np-restored", riakv1.RiakClusterSpec{})
 			Expect(r.reconcileNetworkPolicy(ctx, c)).To(Succeed())
-			_, err = get(c.Name)
+			np, err := get(c.Name)
 			Expect(err).NotTo(HaveOccurred())
+			np.OwnerReferences = nil
+			Expect(k8sClient.Update(ctx, np)).To(Succeed())
+			Expect(r.reconcileNetworkPolicy(ctx, c)).To(Succeed())
+			np, err = get(c.Name)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(metav1.IsControlledBy(np, c)).To(BeTrue())
+			Expect(condition(c)).To(BeNil())
+		})
+
+		It("reports a peer the API server rejects and goes on with the rest", func() {
+			r, c := newCluster("np-invalid", riakv1.RiakClusterSpec{NetworkPolicy: &riakv1.NetworkPolicyConfig{
+				ClientsFrom: []networkingv1.NetworkPolicyPeer{{IPBlock: &networkingv1.IPBlock{CIDR: "10.0.0.5"}}},
+			}})
+			DeferCleanup(func() { // the reconcile adds a finalizer
+				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(c), c)).To(Succeed())
+				c.Finalizers = nil
+				Expect(k8sClient.Update(ctx, c)).To(Succeed())
+			})
+			_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(c)})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(c), &appsv1.StatefulSet{})).To(Succeed())
+			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(c), c)).To(Succeed())
+			Expect(condition(c).Reason).To(Equal("Failed"))
+			Expect(condition(c).Message).To(ContainSubstring("10.0.0.5"))
 		})
 
 		It("is removed when disabled", func() {

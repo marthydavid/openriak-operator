@@ -157,10 +157,13 @@ func (r *RiakClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	}
 
 	// Only the cluster's own pods may reach the node-to-node ports (see isolation.go). Before the
-	// StatefulSet, whose absence marks a new cluster.
+	// StatefulSet, so that new pods are covered from the start. Not fatal: reported and retried on the
+	// next requeue, a rejected peer must not stop everything else.
 	if err := r.reconcileNetworkPolicy(ctx, cluster); err != nil {
 		log.Error(err, "failed to reconcile NetworkPolicy")
-		return ctrl.Result{}, err
+		if !apierrors.IsConflict(err) && !apierrors.IsAlreadyExists(err) { // those only mean a stale cache
+			setCondition(&cluster.Status.Conditions, conditionNetworkPolicyReady, false, cluster.Generation, "Failed", err.Error())
+		}
 	}
 
 	// Create StatefulSet

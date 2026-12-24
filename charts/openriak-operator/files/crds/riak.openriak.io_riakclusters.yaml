@@ -138,7 +138,8 @@ spec:
                   NetworkPolicy controls who can connect to the Riak pods. By default the operator creates a
                   NetworkPolicy that leaves the client ports open and closes the node-to-node ports (Erlang
                   distribution, epmd, handoff) to everything but the cluster's own pods. It has an effect only
-                  on clusters whose network plugin enforces NetworkPolicies.
+                  on clusters whose network plugin enforces NetworkPolicies. If this is not set and another
+                  NetworkPolicy already restricts the pods, the operator's does not open the client ports.
                 properties:
                   clientsFrom:
                     description: |-

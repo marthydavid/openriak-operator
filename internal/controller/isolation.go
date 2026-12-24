@@ -49,9 +49,11 @@ import (
 const (
 	erlangCookieEnv = "RIAK_COOKIE" // read by the image's entrypoint
 	erlangCookieKey = "cookie"
-	// conditionNetworkPolicyReady is False when the operator leaves out its NetworkPolicy because of
-	// one it did not create, absent otherwise.
+	// conditionNetworkPolicyReady is False when the operator's NetworkPolicy is missing or leaves the
+	// client ports to somebody else's policy, absent otherwise.
 	conditionNetworkPolicyReady = "NetworkPolicyReady"
+	managedByLabel              = "app.kubernetes.io/managed-by"
+	managedByValue              = "openriak-operator"
 	// distributedCookieConf is the riak.conf key; a cluster that sets it keeps managing its own cookie.
 	distributedCookieConf = "distributed_cookie"
 )
@@ -90,6 +92,9 @@ func (r *RiakClusterReconciler) reconcileErlangCookie(ctx context.Context, clust
 	secret := &corev1.Secret{}
 	switch err := rd.Get(ctx, key, secret); {
 	case err == nil:
+		if owner := metav1.GetControllerOf(secret); !exists && owner != nil && owner.UID != cluster.UID {
+			return nil, fmt.Errorf("the Secret %s belongs to a deleted cluster of the same name; waiting until it is gone", key.Name)
+		}
 		if len(secret.Data[erlangCookieKey]) == 0 {
 			return nil, fmt.Errorf("the Secret %s has no key %q with the Erlang cookie", key.Name, erlangCookieKey)
 		}
@@ -152,84 +157,100 @@ func usesErlangCookieSecret(pod corev1.PodSpec) bool {
 // client ports and the metrics exporter.
 // It is removed when spec.networkPolicy.enabled is false.
 //
-// It never touches a policy somebody else made. Policies add up, so for a cluster that ran before
-// the operator had this one, and whose pods another policy already restricts, it would open the
-// client ports to everyone: it is left out until spec.networkPolicy is set.
-//
-// Must run before the StatefulSet is created: that is how a new cluster is told from such a one.
+// Policies add up, so opening the client ports to everyone would undo another policy that restricts
+// the pods. Unless spec.networkPolicy asks for it, the operator's then covers only the nodes
+// themselves. A policy of the same name that somebody else made is never touched.
 func (r *RiakClusterReconciler) reconcileNetworkPolicy(ctx context.Context, cluster *riakv1.RiakCluster) error {
 	cfg := cluster.Spec.NetworkPolicy
 	disabled := cfg != nil && cfg.Enabled != nil && !*cfg.Enabled
 	key := client.ObjectKeyFromObject(cluster)
-	leaveOut := func(reason, message string) {
-		if setCondition(&cluster.Status.Conditions, conditionNetworkPolicyReady, false, cluster.Generation, reason, message) {
-			log.FromContext(ctx).Info("NetworkPolicy left out", "cluster", cluster.Name, "reason", message)
-		}
-	}
 
 	np := &networkingv1.NetworkPolicy{}
 	err := r.Get(ctx, key, np)
 	if apierrors.IsNotFound(err) && !disabled {
 		err = reader(r.APIReader, r.Client).Get(ctx, key, np) // the cache may lag behind
 	}
-	switch {
-	case client.IgnoreNotFound(err) != nil:
+	if client.IgnoreNotFound(err) != nil {
 		return err
-	case err == nil && !metav1.IsControlledBy(np, cluster):
-		if disabled {
-			break // not ours to remove
+	}
+	foreign := err == nil && !ownsNetworkPolicy(cluster, np)
+
+	if disabled {
+		if err == nil && !foreign {
+			if err := r.Delete(ctx, np); client.IgnoreNotFound(err) != nil {
+				return err
+			}
 		}
-		leaveOut("NameTaken", fmt.Sprintf("the NetworkPolicy %s was not created by the operator and is left alone; "+
-			"rename it to get the operator's, or set spec.networkPolicy.enabled to false", np.Name))
+		meta.RemoveStatusCondition(&cluster.Status.Conditions, conditionNetworkPolicyReady)
 		return nil
-	case err == nil && disabled:
-		if err := r.Delete(ctx, np); client.IgnoreNotFound(err) != nil {
+	}
+	if foreign {
+		reportNetworkPolicy(ctx, cluster, "NameTaken", fmt.Sprintf("the NetworkPolicy %s was not created by the operator, "+
+			"which leaves it alone and has none of its own; give yours another name, or set spec.networkPolicy.enabled to false", np.Name))
+		return nil
+	}
+
+	other := ""
+	if cfg == nil {
+		if other, err = r.otherNetworkPolicy(ctx, cluster); err != nil {
 			return err
 		}
-	case err != nil && cfg == nil:
-		other, err := r.networkPolicyOfRunningCluster(ctx, cluster)
-		if err != nil {
-			return err
+	}
+	spec := riakNetworkPolicySpec(cluster)
+	if other != "" {
+		spec.Ingress = spec.Ingress[:1] // the nodes among themselves
+	}
+	np = &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}}
+	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, np, func() error {
+		if np.Labels == nil {
+			np.Labels = map[string]string{}
 		}
-		if other != "" {
-			leaveOut("OtherPolicyFound", fmt.Sprintf("the NetworkPolicy %s already restricts the Riak pods, and the operator's "+
-				"would open the client ports to everyone; set spec.networkPolicy.clientsFrom and metricsFrom to get it, "+
-				"or enabled to false", other))
-			return nil
-		}
+		np.Labels[managedByLabel] = managedByValue
+		np.Spec = spec
+		return controllerutil.SetControllerReference(cluster, np, r.Scheme)
+	}); err != nil {
+		return err
+	}
+	if other != "" {
+		reportNetworkPolicy(ctx, cluster, "OtherPolicyFound", fmt.Sprintf("the NetworkPolicy %s restricts the Riak pods, so the "+
+			"operator does not open the client and metrics ports; set spec.networkPolicy.clientsFrom and metricsFrom to open "+
+			"them to the peers you name, or spec.networkPolicy.enabled to true for everyone", other))
+		return nil
 	}
 	meta.RemoveStatusCondition(&cluster.Status.Conditions, conditionNetworkPolicyReady)
-	if disabled {
-		return nil
-	}
-
-	np = &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}}
-	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, np, func() error {
-		np.Spec = riakNetworkPolicySpec(cluster)
-		return controllerutil.SetControllerReference(cluster, np, r.Scheme)
-	})
-	return err
+	return nil
 }
 
-// networkPolicyOfRunningCluster returns the name of a NetworkPolicy that restricts who can connect
-// to the pods of a cluster that already has its StatefulSet, or "" when there is none.
-func (r *RiakClusterReconciler) networkPolicyOfRunningCluster(ctx context.Context, cluster *riakv1.RiakCluster) (string, error) {
-	rd := reader(r.APIReader, r.Client)
-	sts := &appsv1.StatefulSet{}
-	if err := rd.Get(ctx, client.ObjectKeyFromObject(cluster), sts); err != nil {
-		return "", client.IgnoreNotFound(err)
+func reportNetworkPolicy(ctx context.Context, cluster *riakv1.RiakCluster, reason, message string) {
+	if setCondition(&cluster.Status.Conditions, conditionNetworkPolicyReady, false, cluster.Generation, reason, message) {
+		log.FromContext(ctx).Info("NetworkPolicy", "cluster", cluster.Name, "reason", reason, "message", message)
 	}
+}
+
+// ownsNetworkPolicy reports whether the operator made the policy for this cluster. One restored from
+// a backup may have lost its owner; the label tells.
+func ownsNetworkPolicy(cluster *riakv1.RiakCluster, np *networkingv1.NetworkPolicy) bool {
+	return metav1.IsControlledBy(np, cluster) ||
+		(metav1.GetControllerOf(np) == nil && np.Labels[managedByLabel] == managedByValue)
+}
+
+// otherNetworkPolicy returns the name of a NetworkPolicy other than the operator's that restricts who
+// can connect to the Riak pods, or "" when there is none.
+func (r *RiakClusterReconciler) otherNetworkPolicy(ctx context.Context, cluster *riakv1.RiakCluster) (string, error) {
 	policies := &networkingv1.NetworkPolicyList{}
-	if err := rd.List(ctx, policies, client.InNamespace(cluster.Namespace)); err != nil {
+	if err := r.List(ctx, policies, client.InNamespace(cluster.Namespace)); err != nil {
 		return "", err
 	}
 	for _, np := range policies.Items {
+		if np.Name == cluster.Name {
+			continue
+		}
 		selector, err := metav1.LabelSelectorAsSelector(&np.Spec.PodSelector)
 		if err != nil {
 			return "", err
 		}
 		if slices.Contains(np.Spec.PolicyTypes, networkingv1.PolicyTypeIngress) &&
-			selector.Matches(labels.Set(sts.Spec.Template.Labels)) {
+			selector.Matches(labels.Set(riakPodLabels(cluster))) {
 			return np.Name, nil
 		}
 	}

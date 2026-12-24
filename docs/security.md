@@ -77,24 +77,28 @@ Set both. The exporter fetches any URL its caller names, so an open port 7979 le
 - It works only if your network plugin enforces NetworkPolicies (OVN-Kubernetes, Calico, Cilium and kind do;
   plain flannel does not).
 - NetworkPolicies add up. For legacy `riak_repl` replication between clusters, or a listener on another port
-  that you set in `spec.riakConfig`, add your own policy that opens the port on the pods labelled
-  `app: riak, cluster: <name>`.
+  that you set in `spec.riakConfig`, set `spec.networkPolicy.enabled: true` and add your own policy that opens the
+  port on the pods labelled `app: riak, cluster: <name>`.
 - `spec.networkPolicy.enabled: false` removes it.
 
 ### Together with your own policies
 
-Because policies add up, the operator's would open the client ports to everyone even if a policy of yours limits
-them. So the operator **leaves its policy out** in two cases, and says so in the `NetworkPolicyReady` condition of
-the `RiakCluster`:
+If another NetworkPolicy already restricts the Riak pods, such as your own or one that denies all traffic in the
+namespace, the operator **does not open the client and metrics ports**: policies add up, so it would undo yours. Its
+policy then only lets the nodes of the cluster reach each other, and the `NetworkPolicyReady` condition of the
+`RiakCluster` says `OtherPolicyFound`. You decide what else is open:
 
-- `OtherPolicyFound`: the cluster was created before operator 1.3.0, one of your policies already restricts its
-  pods, and `spec.networkPolicy` is not set. Your policy stays the only one. To use the operator's, set `clientsFrom`
-  and `metricsFrom` to the clients you allow.
-- `NameTaken`: a policy that the operator did not create has the name of the cluster. Rename yours to get the
-  operator's.
+| You want | Set |
+|---|---|
+| only what your own policies allow | nothing |
+| certain clients as well | `clientsFrom` and `metricsFrom` |
+| the client and metrics ports open to everyone | `spec.networkPolicy.enabled: true` |
 
-For a **new** cluster the operator always creates its policy. If your namespaces deny traffic by default, set
-`clientsFrom` and `metricsFrom` when you create the cluster.
+**This also applies when you add such a policy later**, for example the one for port 9080 above. Unless
+`spec.networkPolicy` is set, clients lose access at that moment, so set it first.
+
+The operator never changes a policy it did not create. If yours has the name of the cluster, the operator has none
+of its own and the condition says `NameTaken`: give yours another name.
 
 ## Erlang cookie
 

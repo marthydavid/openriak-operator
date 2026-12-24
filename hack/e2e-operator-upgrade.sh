@@ -2,8 +2,8 @@
 # Upgrades the operator from a released chart to the one in this checkout, with clusters running, and
 # checks that
 #   - no Riak node restarts,
-#   - a cluster gets the operator's NetworkPolicy, unless a policy of the user's already restricts it:
-#     policies add up, so the operator's would open the client ports to everyone,
+#   - a cluster gets the operator's NetworkPolicy, which opens no client port if a policy of the user's
+#     already restricts the cluster,
 #   - nodes keep their Erlang cookie when their StatefulSet is deleted without them and comes back.
 #
 #   hack/e2e-operator-upgrade.sh <released chart version> <riak image>
@@ -34,6 +34,7 @@ eventually() { # description, command...
 phase_ready() { [[ "$(k get riakcluster "$1" -o jsonpath='{.status.phase}')" == Ready ]]; }
 pod_state() { k get pods plain-0 guarded-0 -o jsonpath='{range .items[*]}{.metadata.uid} {.status.containerStatuses[*].restartCount} {.status.containerStatuses[*].ready}{"\n"}{end}'; }
 condition() { k get riakcluster "$1" -o jsonpath='{.status.conditions[?(@.type=="NetworkPolicyReady")].reason}'; }
+rules() { k get networkpolicy "$1" -o json | jq -c '[.spec.ingress[] | [(.ports // [])[].port]]'; }
 policy_owner() { k get networkpolicy "$1" -o jsonpath='{.metadata.ownerReferences[0].kind}'; }
 
 helm install openriak-operator oci://ghcr.io/marthydavid/charts/openriak-operator --version "$FROM" \
@@ -79,24 +80,25 @@ mine="$(k get networkpolicy only-the-shop -o jsonpath='{.metadata.resourceVersio
 helm upgrade openriak-operator charts/openriak-operator --namespace openriak-system \
   --set image.tag="${IMG##*:}" --set image.pullPolicy=Never --wait --timeout 3m >/dev/null
 echo "operator upgraded to $IMG"
-plain_covered() { [[ "$(policy_owner plain)" == RiakCluster ]]; }
-guarded_left_alone() { [[ "$(condition guarded)" == OtherPolicyFound ]]; }
+plain_covered() { [[ "$(policy_owner plain)" == RiakCluster && "$(rules plain)" == "[[],[8087,8098]]" && -z "$(condition plain)" ]]; }
+guarded_stays_closed() { [[ "$(condition guarded)" == OtherPolicyFound && "$(rules guarded)" == "[[]]" ]]; }
 eventually "the operator's NetworkPolicy covers plain" plain_covered
-eventually "guarded says why it has none" guarded_left_alone
+eventually "on guarded it opens no client port, and the status says why" guarded_stays_closed
 sleep 45 # several reconciles
 [[ "$(pod_state)" == "$before" ]] || fail "a Riak node restarted: was $before, is $(pod_state)"
-[[ "$(k get networkpolicies -o name | sort | xargs)" == "networkpolicy.networking.k8s.io/only-the-shop networkpolicy.networking.k8s.io/plain" ]] ||
-  fail "unexpected NetworkPolicies"
+phase_ready plain && phase_ready guarded || fail "the new operator does not manage a cluster of the old one"
 [[ "$(k get networkpolicy only-the-shop -o jsonpath='{.metadata.resourceVersion}')" == "$mine" ]] || fail "the user's policy was changed"
-echo "ok: no node restarted and the user's policy is the only one on guarded"
+echo "ok: both clusters are Ready, no node restarted and the user's policy is unchanged"
 
 k patch riakcluster guarded --type merge \
   -p '{"spec":{"networkPolicy":{"clientsFrom":[{"podSelector":{"matchLabels":{"app":"shop"}}}]}}}' >/dev/null
-guarded_covered() { [[ "$(policy_owner guarded)" == RiakCluster && -z "$(condition guarded)" ]]; }
-eventually "guarded gets the operator's policy once spec.networkPolicy is set" guarded_covered
+guarded_open() { [[ "$(rules guarded)" == "[[],[8087,8098]]" && -z "$(condition guarded)" ]]; }
+eventually "guarded opens the client ports once spec.networkPolicy asks for it" guarded_open
+k patch riakcluster guarded --type json -p '[{"op":"remove","path":"/spec/networkPolicy"}]' >/dev/null
+eventually "and closes them again without it" guarded_stays_closed
 
 uid="$(k get statefulset plain -o jsonpath='{.metadata.uid}')"
-k delete statefulset plain --cascade=orphan >/dev/null
+k delete statefulset plain guarded --cascade=orphan >/dev/null
 recreated() { local now; now="$(k get statefulset plain -o jsonpath='{.metadata.uid}')" && [[ -n "$now" && "$now" != "$uid" ]]; }
 adopted() { [[ "$(k get pod plain-0 -o jsonpath='{.metadata.ownerReferences[0].uid}')" == "$(k get statefulset plain -o jsonpath='{.metadata.uid}')" ]]; }
 eventually "the operator recreated the StatefulSet" recreated
@@ -104,6 +106,8 @@ eventually "it adopted the running node" adopted
 sleep 45
 [[ "$(pod_state)" == "$before" ]] || fail "a Riak node restarted: was $before, is $(pod_state)"
 ! k get secret plain-erlang-cookie >/dev/null 2>&1 || fail "a running node would get a different cookie"
+guarded_stays_closed || fail "guarded was opened when its StatefulSet was replaced"
 eventually "plain is Ready" phase_ready plain
+eventually "guarded is Ready" phase_ready guarded
 echo "OPERATOR UPGRADE OK from $FROM"
 kubectl delete namespace "$NS" --timeout=5m >/dev/null
