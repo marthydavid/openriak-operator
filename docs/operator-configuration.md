@@ -85,6 +85,7 @@ kind: RiakCluster
 metadata:
   name: my-cluster
 spec:
+  size: 3
   riakConfig:
     storage_backend: multi
     multi_backend.default: bitcask_data

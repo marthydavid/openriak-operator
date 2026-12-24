@@ -88,7 +88,7 @@ MetalLB, and keep mTLS terminating in Riak.
 ## Monitoring
 
 - Operator: set `metrics.serviceMonitor.enabled=true` in the chart.
-- Riak nodes: `spec.monitoring.enabled: true` creates a `ServiceMonitor`. For projects outside the
+- Riak nodes: `spec.monitoring.enabled: true` creates a `PodMonitor`. For projects outside the
   platform stack, enable [user workload monitoring](https://docs.openshift.com/container-platform/latest/observability/monitoring/enabling-monitoring-for-user-defined-projects.html)
   so Prometheus scrapes it.
 
