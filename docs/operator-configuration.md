@@ -123,12 +123,15 @@ supported: the scrape object is skipped, and Prometheus can scrape the exporter 
 `http://<pod>:7979/probe?module=riak&target=http://127.0.0.1:8098/stats` (the exporter's own
 `/metrics` path serves only json_exporter's internal metrics, not Riak's).
 
-!!! warning "Riak 3.4: no metrics once Riak security is on"
+!!! note "Riak 3.4 with Riak security on needs our image"
     Creating the first `RiakUser` turns Riak security on, and from then on Riak 3.4 refuses `/stats` over
-    plain HTTP. The exporter answers 503 and the `riak_*` series stop. Riak 3.0 and 3.2 are not affected.
-    Upstream's `permit_insecure_http_ops: enabled` in `spec.riakConfig` brings the metrics back, but it also
-    opens Riak's AAE fold endpoints, which can delete data, to anyone who can reach port 8098 or 7979.
-    Use it only when a NetworkPolicy limits both ports to trusted clients.
+    plain HTTP. Our `3.4.2` image makes one exception, for connections from inside the pod, so that the
+    exporter keeps working. The first build of that image (digest `sha256:61eb9c58…`) and Riak 3.4 packages from
+    elsewhere do not: there the exporter answers 503 and the `riak_*` series stop.
+    [Get the current build](release-notes.md#riak-image-342-rebuilt).
+
+    Do not use upstream's `permit_insecure_http_ops` for this. It also opens Riak's AAE fold endpoints, which can
+    delete data, to anyone who can reach port 8098 or 7979.
 
 ```yaml
 apiVersion: riak.openriak.io/v1
@@ -147,8 +150,8 @@ Exported series are prefixed `riak_` and cover throughput (`riak_node_gets`, `ri
 coordinator redirects, protocol-buffer connections, object sizes, and Erlang VM internals
 (`riak_memory_processes`, `riak_sys_process_count`, `riak_ring_num_partitions`). The mapping
 lives in a ConfigMap the operator generates; scrape metrics from the exporter's `/probe` endpoint
-(`/probe?module=riak&target=http://<pod>:8098/stats`), which is what the generated ServiceMonitor
-does. These names map directly onto the community Riak Grafana dashboards.
+(`/probe?module=riak&target=http://127.0.0.1:8098/stats`), which is what the generated scrape object
+does. Keep `127.0.0.1` in the target: Riak 3.4 with security on refuses the pod's other addresses. These names map directly onto the community Riak Grafana dashboards.
 
 ### Checking the metrics by hand
 

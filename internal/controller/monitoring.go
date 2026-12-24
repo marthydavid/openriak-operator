@@ -51,10 +51,10 @@ const (
 
 	// riakStatsURL is scraped by the sidecar over the pod-local loopback.
 	// Riak 3.0 and 3.2 answer it even when Riak security is enabled. Riak 3.4 does
-	// not (HTTP 426, so the exporter returns 503): it wants HTTPS and a Riak user.
-	// Do not give the exporter such a user: Riak checks no grants on its AAE fold
-	// endpoints, which include /erase, and the exporter fetches any target its
-	// caller names.
+	// not (HTTP 426, so the exporter returns 503), except in our image, which
+	// answers 127.0.0.1 (images/riak/source/patches). Do not give the exporter a
+	// Riak user instead: Riak checks no grants on its AAE fold endpoints, which
+	// include /erase, and the exporter fetches any target its caller names.
 	riakStatsURL = "http://127.0.0.1:8098/stats"
 )
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Starts one node of a Riak operand image and checks what the operator and its users need from it:
-# riak-admin run by exec, bucket types with and without a data type, reads and writes, users, and
-# that all of it survives a restart.
+# riak-admin run by exec, bucket types with and without a data type, reads and writes, users, that
+# all of it survives a restart, and who may read the statistics once Riak security is on.
 #
 #   images/riak/smoke-test.sh <image>
 #
@@ -137,6 +137,34 @@ expect hello get /types/smoke_kv/buckets/b/keys/k
 missing="$(keys get before)" refused="$(keys put after)"
 [[ "$missing" == 0 && "$refused" == 0 ]] || fail "after a SIGKILL $missing of 300 keys were missing and $refused of 300 writes refused"
 ok "a killed node keeps its data and accepts writes"
+
+# The metrics exporter reads /stats over plain HTTP from the pod's own loopback address, also with Riak
+# security on. From 3.4 on nobody else may, and the AAE folds, which can delete data, stay closed to all.
+admin security enable >/dev/null
+expect Enabled admin security status
+code() { curl -s -o /dev/null -w '%{http_code}' --max-time 10 "$@"; }
+local_code() { docker exec "$NAME" curl -s -o /dev/null -w '%{http_code}' --max-time 10 "http://127.0.0.1:8098$1"; }
+closed="$(code "$(url /types/smoke_kv/buckets/b/keys/k)")"
+[[ "$closed" == 426 ]] || fail "security is on, but a read over HTTP got $closed"
+local_stats="$(local_code /stats)"
+[[ "$local_stats" == 200 ]] || fail "with security on, /stats answers the metrics exporter $local_stats"
+docker exec "$NAME" curl -s --max-time 10 http://127.0.0.1:8098/stats | grep -q '"node_gets_total":[0-9]' ||
+  fail "/stats contains no statistics"
+version="$(docker exec "$NAME" rpm -q --qf '%{VERSION}' riak)"
+case "$version" in
+  3.0.* | 3.2.*) ok "the exporter can read /stats with security on" ;;
+  *)
+    outside=(
+      "$(code "$(url /stats)")"
+      "$(code -H 'X-Forwarded-For: 127.0.0.1' "$(url /stats)")"
+      "$(code -H 'Forwarded: for=127.0.0.1:1' "$(url /stats)")" # Riak's own idea of the client falls for this one
+      "$(local_code /cachedtrees/nvals/3/root)"
+    )
+    [[ "${outside[*]}" == "426 426 426 426" ]] ||
+      fail "with security on, /stats from outside (plain, X-Forwarded-For, Forwarded) and an AAE fold got ${outside[*]}"
+    ok "with security on, only the exporter can read /stats"
+    ;;
+esac
 
 # Upstream's graviton3 packages may use SVE, which kills them with SIGILL on Apple Silicon, Ampere and
 # Graviton 2. The CI runners have SVE, so running the image does not show it.
