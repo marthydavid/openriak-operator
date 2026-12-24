@@ -16,8 +16,9 @@ which your clusters do not get by upgrading the operator**: see [below](#get-the
       [What to do then](security.md#together-with-your-own-policies).
     - **Clusters with `spec.monitoring.enabled` restart once**, one node at a time, for the new exporter sidecar
       (`quay.io/prometheuscommunity/json-exporter:v0.8.0`; mirror it if your cluster is offline).
-    - **A cluster that is `Failed` because its `spec.storageSize` was changed works again**: the volumes grow, which
-      cannot be undone, and changes made since then are applied too, which can restart the nodes.
+    - **A cluster that is `Failed` because its `spec.storageSize` was changed works again**. If the size was
+      raised, the volumes grow, which cannot be undone. Changes made since then are applied too, which can restart the
+      nodes.
     - Other clusters do not restart.
 
 The `RiakCluster` CRD has new optional fields and the operator needs more permissions; `helm upgrade` applies both.

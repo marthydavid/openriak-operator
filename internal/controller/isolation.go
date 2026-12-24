@@ -20,6 +20,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -92,8 +93,15 @@ func (r *RiakClusterReconciler) reconcileErlangCookie(ctx context.Context, clust
 	secret := &corev1.Secret{}
 	switch err := rd.Get(ctx, key, secret); {
 	case err == nil:
-		if owner := metav1.GetControllerOf(secret); !exists && owner != nil && owner.UID != cluster.UID {
-			return nil, fmt.Errorf("the Secret %s belongs to a deleted cluster of the same name; waiting until it is gone", key.Name)
+		// Left by a deleted cluster of the same name: take it over, as SetControllerReference does with
+		// that cluster's StatefulSet, before the garbage collector removes it.
+		if owner := metav1.GetControllerOf(secret); owner != nil && owner.Kind == "RiakCluster" && owner.UID != cluster.UID {
+			if err := controllerutil.SetControllerReference(cluster, secret, r.Scheme); err != nil {
+				return nil, err
+			}
+			if err := r.Update(ctx, secret); err != nil {
+				return nil, err
+			}
 		}
 		if len(secret.Data[erlangCookieKey]) == 0 {
 			return nil, fmt.Errorf("the Secret %s has no key %q with the Erlang cookie", key.Name, erlangCookieKey)
@@ -173,10 +181,11 @@ func (r *RiakClusterReconciler) reconcileNetworkPolicy(ctx context.Context, clus
 	if client.IgnoreNotFound(err) != nil {
 		return err
 	}
-	foreign := err == nil && !ownsNetworkPolicy(cluster, np)
+	exists := err == nil
+	foreign := exists && !ownsNetworkPolicy(cluster, np)
 
 	if disabled {
-		if err == nil && !foreign {
+		if exists && !foreign {
 			if err := r.Delete(ctx, np); client.IgnoreNotFound(err) != nil {
 				return err
 			}
@@ -200,15 +209,24 @@ func (r *RiakClusterReconciler) reconcileNetworkPolicy(ctx context.Context, clus
 	if other != "" {
 		spec.Ingress = spec.Ingress[:1] // the nodes among themselves
 	}
-	np = &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}}
-	if _, err := controllerutil.CreateOrUpdate(ctx, r.Client, np, func() error {
-		if np.Labels == nil {
-			np.Labels = map[string]string{}
+	write := func() error {
+		np := &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: key.Name, Namespace: key.Namespace}}
+		_, err := controllerutil.CreateOrUpdate(ctx, r.Client, np, func() error {
+			if np.Labels == nil {
+				np.Labels = map[string]string{}
+			}
+			np.Labels[managedByLabel] = managedByValue
+			np.Spec = spec
+			return controllerutil.SetControllerReference(cluster, np, r.Scheme)
+		})
+		return err
+	}
+	if err := write(); err != nil {
+		if apierrors.IsInvalid(err) && !exists {
+			// A mistake in clientsFrom or metricsFrom must not leave every port open.
+			spec.Ingress = spec.Ingress[:1]
+			return errors.Join(err, write())
 		}
-		np.Labels[managedByLabel] = managedByValue
-		np.Spec = spec
-		return controllerutil.SetControllerReference(cluster, np, r.Scheme)
-	}); err != nil {
 		return err
 	}
 	if other != "" {
@@ -235,26 +253,34 @@ func ownsNetworkPolicy(cluster *riakv1.RiakCluster, np *networkingv1.NetworkPoli
 }
 
 // otherNetworkPolicy returns the name of a NetworkPolicy other than the operator's that restricts who
-// can connect to the Riak pods, or "" when there is none.
+// can connect to any of the Riak pods (the first by name), or "" when there is none.
 func (r *RiakClusterReconciler) otherNetworkPolicy(ctx context.Context, cluster *riakv1.RiakCluster) (string, error) {
 	policies := &networkingv1.NetworkPolicyList{}
 	if err := r.List(ctx, policies, client.InNamespace(cluster.Namespace)); err != nil {
 		return "", err
 	}
+	pods := make([]labels.Set, 0, cluster.Spec.Size)
+	for i := range cluster.Spec.Size {
+		pod := labels.Set(riakPodLabels(cluster))
+		pod[appsv1.StatefulSetPodNameLabel] = fmt.Sprintf("%s-%d", cluster.Name, i)
+		pod[appsv1.PodIndexLabel] = fmt.Sprint(i)
+		pods = append(pods, pod)
+	}
+	first := ""
 	for _, np := range policies.Items {
-		if np.Name == cluster.Name {
+		if np.Name == cluster.Name || (first != "" && np.Name > first) ||
+			!slices.Contains(np.Spec.PolicyTypes, networkingv1.PolicyTypeIngress) {
 			continue
 		}
 		selector, err := metav1.LabelSelectorAsSelector(&np.Spec.PodSelector)
 		if err != nil {
 			return "", err
 		}
-		if slices.Contains(np.Spec.PolicyTypes, networkingv1.PolicyTypeIngress) &&
-			selector.Matches(labels.Set(riakPodLabels(cluster))) {
-			return np.Name, nil
+		if slices.ContainsFunc(pods, func(pod labels.Set) bool { return selector.Matches(pod) }) {
+			first = np.Name
 		}
 	}
-	return "", nil
+	return first, nil
 }
 
 func riakNetworkPolicySpec(cluster *riakv1.RiakCluster) networkingv1.NetworkPolicySpec {
