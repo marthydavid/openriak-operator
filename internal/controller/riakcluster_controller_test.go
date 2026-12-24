@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -576,14 +577,22 @@ var _ = Describe("RiakCluster Controller", func() {
 			Expect(k8sClient.Get(ctx, nn, sts)).To(Succeed())
 			return sts
 		}
+		// What the StatefulSet controller, which envtest lacks, reports during and after a rollout.
+		rollout := func(current, updated string) {
+			sts := statefulSet()
+			sts.Status.ObservedGeneration = sts.Generation
+			sts.Status.CurrentRevision, sts.Status.UpdateRevision = current, updated
+			Expect(k8sClient.Status().Update(ctx, sts)).To(Succeed())
+		}
+		hasExporter := func() bool {
+			return slices.ContainsFunc(statefulSet().Spec.Template.Spec.Containers,
+				func(c corev1.Container) bool { return c.Name == exporterContainerName })
+		}
 		exporter := func() corev1.Container {
-			for _, c := range statefulSet().Spec.Template.Spec.Containers {
-				if c.Name == exporterContainerName {
-					return c
-				}
-			}
-			Fail("no exporter")
-			return corev1.Container{}
+			Expect(hasExporter()).To(BeTrue())
+			containers := statefulSet().Spec.Template.Spec.Containers
+			return containers[slices.IndexFunc(containers,
+				func(c corev1.Container) bool { return c.Name == exporterContainerName })]
 		}
 		endpoint := func() map[string]interface{} {
 			pm := newMonitor("PodMonitor")
@@ -630,6 +639,10 @@ var _ = Describe("RiakCluster Controller", func() {
 			cert.SetName(tlsName.Name)
 			cert.SetNamespace(ns)
 			_ = k8sClient.Delete(ctx, cert)
+			pm := newMonitor("PodMonitor")
+			pm.SetName(clusterName + "-metrics")
+			pm.SetNamespace(ns)
+			_ = k8sClient.Delete(ctx, pm)
 			_ = k8sClient.Delete(ctx, &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: ns}})
 		})
 
@@ -669,12 +682,19 @@ var _ = Describe("RiakCluster Controller", func() {
 			Expect(usages).NotTo(ContainElement("client auth"))
 
 			By("staying on HTTP while Prometheus would have no CA to check against")
+			rollout("a", "a")
 			issue("tls.crt", "tls.key")
 			reconcileOnce()
 			expectHTTP()
 
-			By("switching once the Secret is complete")
+			By("not changing the template in the middle of a rollout")
 			issue("tls.crt", "tls.key", "ca.crt")
+			rollout("a", "b")
+			reconcileOnce()
+			expectHTTP()
+
+			By("switching once the Secret is complete and nothing is rolling")
+			rollout("b", "b")
 			reconcileOnce()
 			expectHTTPS()
 
@@ -688,6 +708,28 @@ var _ = Describe("RiakCluster Controller", func() {
 			reconcileOnce()
 			expectHTTP()
 			Expect(statefulSet().Spec.Template).To(Equal(before))
+		})
+
+		It("adds an exporter to a running cluster in one go", func() {
+			create(nil)
+			Expect(update(func(s *riakv1.RiakClusterSpec) { s.Monitoring = nil })).To(Succeed())
+			reconcileOnce()
+			Expect(hasExporter()).To(BeFalse())
+			before := statefulSet().Spec.Template
+			rollout("a", "a")
+
+			By("waiting for the certificate, not adding it with HTTP first")
+			Expect(update(func(s *riakv1.RiakClusterSpec) { s.Monitoring = &riakv1.MonitoringConfig{Enabled: true} })).To(Succeed())
+			reconcileOnce()
+			Expect(statefulSet().Spec.Template).To(Equal(before))
+			Expect(errors.IsNotFound(k8sClient.Get(ctx, types.NamespacedName{Name: clusterName + "-metrics", Namespace: ns},
+				newMonitor("PodMonitor")))).To(BeTrue())
+			Expect(exporterError()).To(HavePrefix("waiting for the Secret " + tlsName.Name))
+
+			issue("tls.crt", "tls.key", "ca.crt")
+			rollout("a", "a")
+			reconcileOnce()
+			expectHTTPS()
 		})
 
 		It("says in the status what it waits for", func() {

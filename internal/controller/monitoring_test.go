@@ -43,6 +43,7 @@ func TestReconcileServiceMonitor_ownerRefError(t *testing.T) {
 	r := &RiakClusterReconciler{Client: c, Scheme: scheme}
 	cluster := &riakv1.RiakCluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
+		Spec:       riakv1.RiakClusterSpec{Monitoring: &riakv1.MonitoringConfig{Enabled: true}},
 	}
 
 	// CreateOrUpdate runs the mutate (which sets the owner reference) and returns

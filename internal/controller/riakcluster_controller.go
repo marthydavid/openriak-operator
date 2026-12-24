@@ -422,14 +422,14 @@ func (r *RiakClusterReconciler) reconcileStatefulSet(ctx context.Context, cluste
 	// Metrics sidecar: a json_exporter container translating Riak's JSON /stats
 	// into Prometheus metrics, plus its config ConfigMap volume.
 	podVolumes := extraVolumes
-	if monitoringEnabled(cluster) {
-		podVolumes = append(podVolumes, exporterConfigVolume(cluster))
-	}
-	exporterTLS, err := r.exporterUsesTLS(ctx, cluster)
+	exporter, _, err := r.exporterMode(ctx, cluster)
 	if err != nil {
 		return err
 	}
-	if exporterTLS {
+	if exporter != exporterOff {
+		podVolumes = append(podVolumes, exporterConfigVolume(cluster))
+	}
+	if exporter == exporterHTTPS {
 		podVolumes = append(podVolumes, exporterTLSVolume(cluster))
 	}
 	// Ephemeral storage backs the data dir with an emptyDir instead of a PVC, for
@@ -561,7 +561,7 @@ func (r *RiakClusterReconciler) reconcileStatefulSet(ctx context.Context, cluste
 								FailureThreshold:    2,
 							},
 						},
-					}, monitoringSidecars(cluster, exporterTLS)...),
+					}, monitoringSidecars(cluster, exporter)...),
 					TerminationGracePeriodSeconds: ptr(terminationGracePeriod(cluster)),
 					Affinity:                      riakAffinity(cluster),
 				},
@@ -981,10 +981,9 @@ func (r *RiakClusterReconciler) monitoringStatus(ctx context.Context, cluster *r
 	if len(pods) == 0 {
 		status.ExporterError = "no Riak pods exist yet"
 	}
-	if exporterTLSWanted(cluster) && status.ExporterError == "" {
-		if useTLS, err := r.exporterUsesTLS(ctx, cluster); err == nil && !useTLS {
-			status.ExporterError = fmt.Sprintf("still serving HTTP: waiting for the Secret %s with tls.crt, tls.key and ca.crt",
-				exporterTLSName(cluster.Name))
+	if mode, waiting, err := r.exporterMode(ctx, cluster); err == nil && waiting != "" {
+		if mode == exporterOff || status.ExporterError == "" {
+			status.ExporterError = waiting
 		}
 	}
 

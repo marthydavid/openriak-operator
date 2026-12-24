@@ -7,11 +7,19 @@
     their nodes restart once, one at a time, as soon as cert-manager has issued the certificate. The PodMonitor or
     ServiceMonitor of the operator follows by itself.
 
-    **If you scrape the exporter with a configuration of your own, change it to HTTPS**, or set
-    `spec.monitoring.tls.enabled: false` before you upgrade to keep HTTP.
-    [What to configure](operator-configuration.md#metrics-over-https)
+    - **If you scrape the exporter with a configuration of your own, change it to HTTPS.**
+      [What to configure](operator-configuration.md#metrics-over-https)
+    - **If you set `spec.monitoring.exporterImage`**, it must be json_exporter 0.6.0 or later. Older ones do not start
+      with HTTPS.
 
-The `RiakCluster` CRD has the new optional field `spec.monitoring.tls.enabled`; `helm upgrade` applies it.
+**To keep plain HTTP** on a cluster, hold its nodes while you upgrade, because the setting exists only in the new CRD:
+
+1. Set `spec.rollout.paused: true`.
+2. Upgrade the operator.
+3. Set `spec.monitoring.tls.enabled: false`, then `spec.rollout.paused: false`. No node restarts.
+
+The `RiakCluster` CRD has the new optional field `spec.monitoring.tls.enabled`; `helm upgrade` applies it. If you manage
+the CRDs yourself, apply them before the operator.
 
 ## Riak image 3.4.2, rebuilt
 
