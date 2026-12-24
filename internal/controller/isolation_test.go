@@ -25,6 +25,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -117,6 +118,20 @@ var _ = Describe("isolation of the node-to-node ports", func() {
 			Expect(cookieEnv(c.Name)).NotTo(BeNil(), "the pod template must stay as it is")
 		})
 
+		It("keeps the cookie of nodes that run without their StatefulSet", func() {
+			r, c := newCluster("cookie-orphan", riakv1.RiakClusterSpec{})
+			pod := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Name: c.Name + "-0", Namespace: "default", Labels: riakPodLabels(c)},
+				Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "riak", Image: "riak"}}},
+			}
+			Expect(k8sClient.Create(ctx, pod)).To(Succeed())
+			DeferCleanup(func() { _ = k8sClient.Delete(ctx, pod, client.GracePeriodSeconds(0)) })
+
+			Expect(r.reconcileStatefulSet(ctx, c)).To(Succeed())
+			Expect(cookieEnv(c.Name)).To(BeNil())
+			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, secretKey(c.Name), &corev1.Secret{}))).To(BeTrue())
+		})
+
 		It("stays out of the way when riakConfig sets distributed_cookie", func() {
 			r, c := newCluster("cookie-own", riakv1.RiakClusterSpec{RiakConfig: map[string]string{distributedCookieConf: "mine"}})
 			Expect(r.reconcileStatefulSet(ctx, c)).To(Succeed())
@@ -178,6 +193,76 @@ var _ = Describe("isolation of the node-to-node ports", func() {
 			Expect(np.Spec.Ingress[1].From).To(Equal([]networkingv1.NetworkPolicyPeer{peer}))
 			Expect(portsOf(np.Spec.Ingress[2])).To(Equal([]int{7979}))
 			Expect(np.Spec.Ingress[2].From).To(Equal([]networkingv1.NetworkPolicyPeer{prometheus}))
+		})
+
+		foreign := func(name string, selector map[string]string) *networkingv1.NetworkPolicy {
+			np := &networkingv1.NetworkPolicy{
+				ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: "default"},
+				Spec: networkingv1.NetworkPolicySpec{
+					PodSelector: metav1.LabelSelector{MatchLabels: selector},
+					PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
+				},
+			}
+			Expect(k8sClient.Create(ctx, np)).To(Succeed())
+			DeferCleanup(func() { _ = k8sClient.Delete(ctx, np) })
+			return np
+		}
+		condition := func(c *riakv1.RiakCluster) *metav1.Condition {
+			return meta.FindStatusCondition(c.Status.Conditions, conditionNetworkPolicyReady)
+		}
+
+		It("neither changes nor deletes a policy of the same name that is not the operator's", func() {
+			r, c := newCluster("np-taken", riakv1.RiakClusterSpec{})
+			before := foreign(c.Name, map[string]string{"cluster": c.Name})
+			c.Spec.NetworkPolicy = &riakv1.NetworkPolicyConfig{}
+			Expect(r.reconcileNetworkPolicy(ctx, c)).To(Succeed())
+			Expect(condition(c).Reason).To(Equal("NameTaken"))
+
+			c.Spec.NetworkPolicy.Enabled = ptr(false)
+			Expect(r.reconcileNetworkPolicy(ctx, c)).To(Succeed())
+			Expect(condition(c)).To(BeNil())
+			np, err := get(c.Name)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(np.ResourceVersion).To(Equal(before.ResourceVersion))
+		})
+
+		It("does not widen what another policy allows on a cluster that already runs", func() {
+			r, c := newCluster("np-upgrade", riakv1.RiakClusterSpec{})
+			Expect(r.reconcileStatefulSet(ctx, c)).To(Succeed())
+			foreign("np-upgrade-other-pods", map[string]string{"app": "shop"})
+			mine := foreign("np-upgrade-mine", map[string]string{"cluster": c.Name})
+			Expect(r.reconcileNetworkPolicy(ctx, c)).To(Succeed())
+			_, err := get(c.Name)
+			Expect(apierrors.IsNotFound(err)).To(BeTrue())
+			Expect(condition(c).Reason).To(Equal("OtherPolicyFound"))
+			Expect(condition(c).Message).To(ContainSubstring(mine.Name))
+
+			c.Spec.NetworkPolicy = &riakv1.NetworkPolicyConfig{}
+			Expect(r.reconcileNetworkPolicy(ctx, c)).To(Succeed())
+			_, err = get(c.Name)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(condition(c)).To(BeNil())
+		})
+
+		It("covers running clusters without a policy, and new ones and its own whatever else there is", func() {
+			r, old := newCluster("np-old", riakv1.RiakClusterSpec{})
+			Expect(r.reconcileStatefulSet(ctx, old)).To(Succeed())
+			Expect(r.reconcileNetworkPolicy(ctx, old)).To(Succeed())
+			_, err := get(old.Name)
+			Expect(err).NotTo(HaveOccurred())
+
+			foreign("np-old-replication", map[string]string{"cluster": old.Name})
+			old.Spec.TLS = &riakv1.TLSConfig{Enabled: true}
+			Expect(r.reconcileNetworkPolicy(ctx, old)).To(Succeed())
+			np, err := get(old.Name)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(portsOf(np.Spec.Ingress[1])).To(ContainElement(8443), "its own policy stays up to date")
+
+			r, c := newCluster("np-new", riakv1.RiakClusterSpec{})
+			foreign("np-new-deny", map[string]string{"cluster": c.Name})
+			Expect(r.reconcileNetworkPolicy(ctx, c)).To(Succeed())
+			_, err = get(c.Name)
+			Expect(err).NotTo(HaveOccurred())
 		})
 
 		It("is removed when disabled", func() {
