@@ -2,7 +2,7 @@
 
 ## Prerequisites
 
-- Kubernetes 1.24+ and `kubectl`
+- Kubernetes 1.34 or later (what CI tests) and `kubectl`
 - Helm 3.8+ (OCI registry support)
 - A default (or named) `StorageClass` for durable clusters — see [ephemeral storage](../crds/riakcluster.md#storage) for test clusters without one
 - [cert-manager](https://cert-manager.io) for the cluster's TLS certificate and for `RiakUser` certificates unless you bring them from an [external CA](../mtls.md#client-certificates-from-an-external-ca)
@@ -47,7 +47,7 @@ kubectl get crd | grep riak.openriak.io
 
 ```bash
 make install                                   # CRDs
-make deploy IMG=ghcr.io/marthydavid/openriak-operator:1.2.1
+make deploy IMG=ghcr.io/marthydavid/openriak-operator:1.3.0
 ```
 
 ## Next
