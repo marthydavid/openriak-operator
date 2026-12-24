@@ -93,7 +93,7 @@ spec:
 | `rollout.stallTimeout` | duration | `30m` | After this long waiting, the `RolloutStalled` condition is set (the rollout keeps waiting) |
 | `terminationGracePeriodSeconds` | int, ≥ 30 | `300` | How long a Riak pod gets to stop cleanly before it is killed |
 | `podDisruptionBudget.enabled` | bool | `true` | A PodDisruptionBudget allowing one unavailable Riak pod |
-| `networkPolicy.enabled` | bool | `true` | A NetworkPolicy that closes the node-to-node ports to everything but the cluster's own pods, see [Network isolation](../security.md#network-isolation) |
+| `networkPolicy.enabled` | bool | `true` | A NetworkPolicy that closes the node-to-node ports to everything but the cluster's own pods, see [Network isolation](../security.md#network-isolation). Set it to `true` explicitly if you [add policies of your own](../security.md#together-with-your-own-policies) |
 | `networkPolicy.clientsFrom` | list of NetworkPolicy peers | everyone | Who may connect to protobuf, HTTP and HTTPS |
 | `networkPolicy.metricsFrom` | list of NetworkPolicy peers | everyone | Who may connect to the metrics exporter |
 | `readOnlyRootFilesystem` | bool | `false` | Read-only root filesystem for the Riak container, with `emptyDir` scratch volumes; see [below](#readonlyrootfilesystem) |

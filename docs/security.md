@@ -94,6 +94,9 @@ policy then only lets the nodes of the cluster reach each other, and the `Networ
 | certain clients as well | `clientsFrom` and `metricsFrom` |
 | the client and metrics ports open to everyone | `spec.networkPolicy.enabled: true` |
 
+A list you leave out means everyone, so set both lists or neither. If your policy denies outgoing traffic as well,
+allow it between the Riak pods and to DNS yourself; the operator's policy covers incoming traffic only.
+
 **This also applies when you add such a policy later**, for example the one for port 9080 above. Unless
 `spec.networkPolicy` is set, clients lose access at that moment, so set it first.
 

@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"strings"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
@@ -133,19 +134,23 @@ var _ = Describe("isolation of the node-to-node ports", func() {
 			Expect(apierrors.IsNotFound(k8sClient.Get(ctx, secretKey(c.Name), &corev1.Secret{}))).To(BeTrue())
 		})
 
-		It("does not adopt the Secret of a deleted cluster of the same name", func() {
-			r, c := newCluster("cookie-recreated", riakv1.RiakClusterSpec{})
-			old := &corev1.Secret{
-				ObjectMeta: metav1.ObjectMeta{Name: erlangCookieSecretName(c.Name), Namespace: "default",
-					OwnerReferences: []metav1.OwnerReference{{APIVersion: riakv1.GroupVersion.String(), Kind: "RiakCluster",
-						Name: c.Name, UID: "gone", Controller: ptr(true)}}},
-				Data: map[string][]byte{erlangCookieKey: []byte("old")},
+		It("takes over the Secret of a deleted cluster of the same name, but nobody else's", func() {
+			for kind, taken := range map[string]bool{"RiakCluster": true, "ExternalSecret": false} {
+				r, c := newCluster("cookie-"+strings.ToLower(kind), riakv1.RiakClusterSpec{})
+				secret := &corev1.Secret{
+					ObjectMeta: metav1.ObjectMeta{Name: erlangCookieSecretName(c.Name), Namespace: "default",
+						OwnerReferences: []metav1.OwnerReference{{APIVersion: riakv1.GroupVersion.String(), Kind: kind,
+							Name: c.Name, UID: "other", Controller: ptr(true)}}},
+					Data: map[string][]byte{erlangCookieKey: []byte("cookie")},
+				}
+				Expect(k8sClient.Create(ctx, secret)).To(Succeed())
+				Expect(r.reconcileStatefulSet(ctx, c)).To(Succeed())
+				Expect(k8sClient.Get(ctx, secretKey(c.Name), secret)).To(Succeed())
+				Expect(metav1.IsControlledBy(secret, c)).To(Equal(taken))
+				Expect(secret.OwnerReferences).To(HaveLen(1))
+				Expect(secret.Data).To(HaveKeyWithValue(erlangCookieKey, []byte("cookie")))
+				Expect(cookieEnv(c.Name)).NotTo(BeNil())
 			}
-			Expect(k8sClient.Create(ctx, old)).To(Succeed())
-			Expect(r.reconcileStatefulSet(ctx, c)).To(MatchError(ContainSubstring("deleted cluster")))
-			Expect(k8sClient.Delete(ctx, old)).To(Succeed())
-			Expect(r.reconcileStatefulSet(ctx, c)).To(Succeed())
-			Expect(cookieEnv(c.Name)).NotTo(BeNil())
 		})
 
 		It("stays out of the way when riakConfig sets distributed_cookie", func() {
@@ -276,6 +281,28 @@ var _ = Describe("isolation of the node-to-node ports", func() {
 			Expect(condition(c)).To(BeNil())
 		})
 
+		It("sees a policy for a single Riak pod, and names the first of several", func() {
+			r, c := newCluster("np-pod", riakv1.RiakClusterSpec{})
+			foreign("np-pod-b", map[string]string{appsv1.StatefulSetPodNameLabel: c.Name + "-2"})
+			foreign("np-pod-a", map[string]string{appsv1.PodIndexLabel: "1"})
+			foreign("np-pod-0", map[string]string{appsv1.PodIndexLabel: "3"})
+			Expect(r.reconcileNetworkPolicy(ctx, c)).To(Succeed())
+			Expect(condition(c).Message).To(ContainSubstring("np-pod-a "))
+		})
+
+		It("is written even when TLS is misconfigured", func() {
+			r, c := newCluster("np-tls-broken", riakv1.RiakClusterSpec{TLS: &riakv1.TLSConfig{Enabled: true}})
+			DeferCleanup(func() {
+				Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(c), c)).To(Succeed())
+				c.Finalizers = nil
+				Expect(k8sClient.Update(ctx, c)).To(Succeed())
+			})
+			_, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(c)})
+			Expect(err).To(HaveOccurred())
+			_, err = get(c.Name)
+			Expect(err).NotTo(HaveOccurred())
+		})
+
 		It("takes back its own policy when that lost its owner", func() {
 			r, c := newCluster("np-restored", riakv1.RiakClusterSpec{})
 			Expect(r.reconcileNetworkPolicy(ctx, c)).To(Succeed())
@@ -305,6 +332,9 @@ var _ = Describe("isolation of the node-to-node ports", func() {
 			Expect(k8sClient.Get(ctx, client.ObjectKeyFromObject(c), c)).To(Succeed())
 			Expect(condition(c).Reason).To(Equal("Failed"))
 			Expect(condition(c).Message).To(ContainSubstring("10.0.0.5"))
+			np, err := get(c.Name)
+			Expect(err).NotTo(HaveOccurred())
+			Expect(np.Spec.Ingress).To(HaveLen(1), "a mistake must not leave the ports open")
 		})
 
 		It("is removed when disabled", func() {

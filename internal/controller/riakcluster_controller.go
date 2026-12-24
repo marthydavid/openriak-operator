@@ -118,6 +118,16 @@ func (r *RiakClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		}
 	}
 
+	// Only the cluster's own pods may reach the node-to-node ports (see isolation.go). First, so
+	// that new pods are covered from the start and a problem with something else does not delay it.
+	// Not fatal: reported and retried on the next requeue, a rejected peer must not stop the rest.
+	if err := r.reconcileNetworkPolicy(ctx, cluster); err != nil {
+		log.Error(err, "failed to reconcile NetworkPolicy")
+		if !apierrors.IsConflict(err) && !apierrors.IsAlreadyExists(err) { // those only mean a stale cache
+			setCondition(&cluster.Status.Conditions, conditionNetworkPolicyReady, false, cluster.Generation, "Failed", err.Error())
+		}
+	}
+
 	// Issue TLS certificates via cert-manager when TLS is enabled
 	if err := r.reconcileTLSCertificate(ctx, cluster); err != nil {
 		log.Error(err, "failed to reconcile TLS certificate")
@@ -153,16 +163,6 @@ func (r *RiakClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		if err := r.reconcileMonitoringConfigMap(ctx, cluster); err != nil {
 			log.Error(err, "failed to reconcile monitoring ConfigMap")
 			return ctrl.Result{}, err
-		}
-	}
-
-	// Only the cluster's own pods may reach the node-to-node ports (see isolation.go). Before the
-	// StatefulSet, so that new pods are covered from the start. Not fatal: reported and retried on the
-	// next requeue, a rejected peer must not stop everything else.
-	if err := r.reconcileNetworkPolicy(ctx, cluster); err != nil {
-		log.Error(err, "failed to reconcile NetworkPolicy")
-		if !apierrors.IsConflict(err) && !apierrors.IsAlreadyExists(err) { // those only mean a stale cache
-			setCondition(&cluster.Status.Conditions, conditionNetworkPolicyReady, false, cluster.Generation, "Failed", err.Error())
 		}
 	}
 

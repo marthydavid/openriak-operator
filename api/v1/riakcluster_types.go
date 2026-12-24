@@ -149,9 +149,10 @@ type RiakClusterSpec struct {
 
 // NetworkPolicyConfig configures the NetworkPolicy of a RiakCluster.
 type NetworkPolicyConfig struct {
-	// Enabled creates the NetworkPolicy. Defaults to true. NetworkPolicies add up, so to open
-	// another port (for example 9080 for riak_repl multi-datacenter replication) keep this on and
-	// add a NetworkPolicy of your own that selects the same pods.
+	// Enabled creates the NetworkPolicy. Defaults to true. To open another port (for example 9080
+	// for riak_repl multi-datacenter replication), set this to true explicitly and add a
+	// NetworkPolicy of your own that selects the same pods. Without spec.networkPolicy the operator
+	// stops opening the client ports as soon as another policy restricts the pods.
 	// +kubebuilder:default=true
 	// +optional
 	Enabled *bool `json:"enabled,omitempty"`
