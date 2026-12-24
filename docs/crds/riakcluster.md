@@ -273,7 +273,7 @@ kubectl get riakcluster
 |-------|---------|
 | `phase` | `Creating`, `Ready`, `Updating`, `Failed` |
 | `readyNodes` / `totalNodes` | Ready pods out of `spec.size` |
-| `conditions` | `Ready` with reason and message; during a rolling update also `UpdateInProgress`, `RolloutBlocked` (why the next node is not restarted yet) and `RolloutStalled`; `StorageResized` while volumes grow or cannot; `NetworkPolicyReady` when the operator left out its NetworkPolicy |
+| `conditions` | `Ready` with reason and message; during a rolling update also `UpdateInProgress`, `RolloutBlocked` (why the next node is not restarted yet) and `RolloutStalled`; `StorageResized` while volumes grow or cannot; `NetworkPolicyReady` when [another policy](../security.md#together-with-your-own-policies) is in the way or the API server rejects a peer |
 | `members[]`, `nodeConditions[]` | Per node: `ready`, `health` (`Healthy`/`Unhealthy`/`Unknown`), `phase`, `storageReady`, storage class/size |
 | `securityEnabled` | Riak security has been enabled (done once, when the first user is created) |
 | `storageClassName`, `storageSize`, `ephemeralStorage` | The storage the spec asks for. `StorageResized` and the PVCs say what the volumes have |

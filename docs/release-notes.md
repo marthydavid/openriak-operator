@@ -9,15 +9,16 @@ which your clusters do not get by upgrading the operator**: see [below](#get-the
 !!! warning "What upgrading the operator does to existing clusters"
     - **Each cluster gets a NetworkPolicy**, without a restart. The client and metrics ports stay open to everyone;
       all other ports are closed to everything but the cluster's own pods. If something outside the cluster uses
-      another port, for example `riak_repl` on 9080 or a listener you set in `spec.riakConfig`, add a NetworkPolicy
-      for it right after the upgrade, or set `spec.networkPolicy.enabled: false`.
-    - **If a NetworkPolicy of yours already restricts the Riak pods, the operator leaves its own out** and says so in
-      the `NetworkPolicyReady` condition, because it would open the client ports again.
+      another port, for example `riak_repl` on 9080 or a listener you set in `spec.riakConfig`, set
+      `spec.networkPolicy.enabled: true` after the upgrade and add a NetworkPolicy for that port, or set it to `false`.
+    - **If a NetworkPolicy of yours already restricts the Riak pods, the operator's opens nothing to clients** and only
+      lets the nodes reach each other. The `NetworkPolicyReady` condition says so.
       [What to do then](security.md#together-with-your-own-policies).
     - **Clusters with `spec.monitoring.enabled` restart once**, one node at a time, for the new exporter sidecar
-      (`quay.io/prometheuscommunity/json-exporter:v0.8.0`; mirror it if your cluster is offline). Other clusters do
-      not restart.
-    - **A larger `spec.storageSize` that 1.2.1 failed on is applied**: the volumes grow, which cannot be undone.
+      (`quay.io/prometheuscommunity/json-exporter:v0.8.0`; mirror it if your cluster is offline).
+    - **A cluster that is `Failed` because its `spec.storageSize` was changed works again**: the volumes grow, which
+      cannot be undone, and changes made since then are applied too, which can restart the nodes.
+    - Other clusters do not restart.
 
 The `RiakCluster` CRD has new optional fields and the operator needs more permissions; `helm upgrade` applies both.
 If you manage the CRDs yourself, apply `config/crd/bases` from the `v1.3.0` tag **before** the operator, otherwise
@@ -76,8 +77,8 @@ spec:
 
 ### Good to know
 
-- **Going back to 1.2.1** works for clusters created there whose `storageSize` did not change; delete their NetworkPolicy
-  by hand. Do not go back with clusters created on 1.3.0: their nodes would restart with another Erlang cookie and lose
+- **Going back to 1.2.1** works for clusters created there whose `storageSize` did not change. Delete their NetworkPolicy
+  by hand; those with monitoring restart once more. Do not go back with clusters created on 1.3.0: their nodes would restart with another Erlang cookie and lose
   each other.
 - **If you run your own CA** as in the examples, set `privateKey.rotationPolicy: Never` on the CA certificate
   ([mTLS](mtls.md)). Otherwise cert-manager can renew the CA with a new key at the same moment as the certificates it signs.
