@@ -251,6 +251,12 @@ jobs:
       - name: Check that outsiders reach only the client ports
         run: hack/e2e-isolation.sh scale-test scale-c000 "$RIAK_IMG"
 
+      - name: Kill nodes under load
+        if: matrix.dist == 'plain'
+        run: |
+          kubectl delete namespace scale-test --timeout=5m
+          hack/e2e-crash.sh "$RIAK_IMG"
+
       - name: Collect diagnostics
         if: failure()
         run: |
@@ -259,6 +265,9 @@ jobs:
           kubectl describe pods -n scale-test > describe.txt || true
           kubectl get riakclusters,riakusers,riakbuckets -A -o yaml > crs.yaml || true
           kubectl logs -n openriak-system deploy/openriak-operator --tail=3000 > operator.log || true
+          for p in $(kubectl get pods -n riak-crash -o name); do
+            kubectl logs -n riak-crash "$p" --all-containers --tail=4000 > "$(basename "$p").log" || true
+          done
           for p in $(kubectl get pods -n scale-test -o name); do
             kubectl logs -n scale-test "$p" --all-containers --tail=2000 > "$(basename "$p").log" || true
             kubectl logs -n scale-test "$p" -c riak --previous --tail=2000 > "$(basename "$p").previous.log" 2>/dev/null || true

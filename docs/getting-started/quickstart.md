@@ -22,6 +22,8 @@ spec:
   isCA: true
   commonName: riak-ca
   secretName: riak-ca-secret
+  # Keep the key when the CA is renewed; see "The CA must keep its key" in ../mtls.md.
+  privateKey: { rotationPolicy: Never }
   issuerRef: { name: selfsigned, kind: Issuer }
 ---
 apiVersion: cert-manager.io/v1
