@@ -134,6 +134,12 @@ builds the RPM from the upstream commit with upstream's own `make package`, on O
 amd64 and arm64. Inputs upstream follows by branch are pinned in `pins.txt`. This also gives Riak 3.4 its
 first generic arm64 image: upstream's arm64 RPMs need a Graviton3 CPU.
 
-The build carries one patch, in `images/riak/source/patches`: released 3.4.2 refuses to create a bucket type
-without a data type ([riak_kv issue 214](https://github.com/OpenRiak/riak_kv/issues/214)), so with an unpatched
-3.4.2 every plain `RiakBucket` fails with `invalid data type`.
+The build carries two patches, in `images/riak/source/patches`:
+
+- Released 3.4.2 refuses to create a bucket type without a data type
+  ([riak_kv issue 214](https://github.com/OpenRiak/riak_kv/issues/214)), so with an unpatched 3.4.2 every plain
+  `RiakBucket` fails with `invalid data type`.
+- With Riak security on, 3.4 refuses `/stats` over plain HTTP, which stops the [metrics](operator-configuration.md#prometheus-metrics-specmonitoring).
+  The patch lets connections from `127.0.0.1` in the pod read `/stats` without a login, and nothing else. Everyone
+  else needs HTTPS and a user, as upstream intended. A proxy that runs in the Riak pod, such as a service mesh
+  sidecar, can pass on other people's requests from that address. They get statistics that way, but no data.

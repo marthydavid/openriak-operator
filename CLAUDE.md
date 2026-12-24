@@ -151,7 +151,8 @@ base with the RHEL x86_64 RPM, arm64 uses an Amazon Linux base with the Graviton
 used. 3.4.0's upstream aarch64 RPMs were graviton3/SVE builds that SIGILL on other arm64 CPUs. 3.4.2 is
 compiled from the pinned upstream commit instead (`source_commit` in `images/riak/versions.json`, inputs that
 upstream follows by branch pinned in `images/riak/source/pins.txt`, unreleased fixes in `images/riak/source/patches`).
-Go back to upstream RPMs only once they contain those patches: plain 3.4.2 cannot create a bucket type without a data type.
+Go back to upstream RPMs only once they contain those patches: plain 3.4.2 cannot create a bucket type without a data type
+and gives the metrics exporter nothing once Riak security is on.
 `images/riak/build.sh <version>` builds any version locally. `images/riak/versions.json` is the single list of
 published versions, read by the build, e2e and security workflows. 3.0.18 is ubuntu-only upstream, hence 3.0.16.
 3.0.16 has no arm64 image: with `tls.distribution` two of its nodes stop answering each other under load, every time

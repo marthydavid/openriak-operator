@@ -1,0 +1,37 @@
+With Riak security on, 3.4 refuses `/stats` over plain HTTP (426), so the metrics exporter next to Riak
+in the pod gets nothing. Upstream's ways out both open more than the statistics: `permit_insecure_http_ops`
+drops the login for the AAE folds too, which include /erase. Those check no grants, so a Riak user for the
+exporter could delete data as well, and the exporter fetches any URL its callers name.
+This lets a connection from the node's own loopback address read `/stats`, and nothing else, without a
+login. All other clients are refused as before. Riak 3.0 and 3.2 answer `/stats` to everyone.
+
+--- a/src/riak_kv_wm_stats.erl
++++ b/src/riak_kv_wm_stats.erl
+@@ -56,7 +56,8 @@ service_available(ReqData, Ctx) ->
+     {true, ReqData, Ctx}.
+ 
+ is_authorized(ReqData, Ctx) ->
+-    case application:get_env(riak_kv, permit_insecure_http_ops, false) of
++    case application:get_env(riak_kv, permit_insecure_http_ops, false)
++            orelse is_loopback_http(ReqData) of
+         true ->
+             {true, ReqData, Ctx};
+         false ->
+@@ -81,6 +82,17 @@ is_authorized(ReqData, Ctx) ->
+             end
+     end.
+ 
++%% The address of the TCP connection. Not wrq:peer/1, which believes the
++%% X-Forwarded-For and Forwarded headers of clients with a private address.
++is_loopback_http(ReqData) ->
++    wrq:scheme(ReqData) =:= http andalso
++        case inet:peername(wrq:socket(ReqData)) of
++            {ok, {{127, 0, 0, 1}, _Port}} -> true;
++            {ok, {{0, 0, 0, 0, 0, 0, 0, 1}, _Port}} -> true;
++            {ok, {{0, 0, 0, 0, 0, 16#FFFF, 16#7F00, 1}, _Port}} -> true;
++            _ -> false
++        end.
++
+ %% @spec encodings_provided(webmachine:wrq(), context()) ->
+ %%         {[encoding()], webmachine:wrq(), context()}
+ %% @doc Get the list of encodings this resource provides.

@@ -235,15 +235,13 @@ jobs:
             --set image.tag="${IMG##*:}" --set image.pullPolicy=Never \
             --wait --timeout 3m
 
-      # Riak 3.4 refuses /stats over plain HTTP once security is on, so there are no metrics to
-      # verify there (docs/operator-configuration.md).
       - name: Run the harness
         run: |
           go run ./test/scale \
             -clusters 1 -replicas 3 -users 4 -external-users 1 -buckets 4 \
             -image "$RIAK_IMG" -storage-class standard \
             -dist-tls=${{ matrix.dist == 'tls' }} \
-            -monitoring=${{ !startsWith(matrix.riak_version, '3.4.') }} -scrape-kind None \
+            -monitoring -scrape-kind None \
             -stress -stress-duration 30s -stress-clients 1 -stress-threads 4 \
             -mutate -delete-users-every 2 \
             -timeout 15m -verify-timeout 5m -keep

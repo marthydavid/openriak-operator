@@ -1,5 +1,22 @@
 # Release notes
 
+## Riak image 3.4.2, rebuilt
+
+**Metrics work on Riak 3.4 with Riak security on.** Riak 3.4 refused the metrics exporter as soon as the first
+`RiakUser` turned security on. The image now lets connections from inside the pod read `/stats`, and only that,
+without a login ([details](security.md#why-342-is-compiled-from-source)). Everyone else still needs HTTPS and a user.
+The other images did not change, and neither did the operator.
+
+The tag is the same, and Kubernetes nodes keep using the image they already have. Ask the registry for the digest and
+name it in `spec.image`; the operator then restarts the nodes one at a time:
+
+```bash
+docker buildx imagetools inspect ghcr.io/marthydavid/riak:3.4.2 --format '{{.Manifest.Digest}}'
+```
+
+If you set `permit_insecure_http_ops` in `spec.riakConfig` to get the metrics back, remove it afterwards. It lets anyone
+who reaches port 8098 use endpoints that delete data.
+
 ## Operator 1.3.0 / chart 1.3.0
 
 Riak 3.4.2 fixes five vulnerabilities that let a remote client crash a node, a killed node no longer hides its newest
@@ -85,7 +102,8 @@ spec:
   ([mTLS](mtls.md)). Otherwise cert-manager can renew the CA with a new key at the same moment as the certificates it signs.
 - **Do not lower `spec.size` on a cluster with data.** The operator does not move the data off the removed nodes. The
   documentation said otherwise.
-- On Riak 3.4 the metrics exporter stops working once Riak security is on.
+- On Riak 3.4 the metrics exporter stops working once Riak security is on. Fixed since by a
+  [rebuilt image](#riak-image-342-rebuilt).
 
 ## Operator 1.2.1 / chart 1.2.1
 
