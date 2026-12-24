@@ -285,7 +285,7 @@ jobs:
   # Data written on the default version survives an operator-driven rolling upgrade to the version
   # with the security fixes.
   upgrade:
-    name: Upgrade Riak 3.2.6 to 3.4.2
+    name: Upgrade the operator, and Riak 3.2.6 to 3.4.2
     runs-on: ubuntu-latest
     needs: build
     timeout-minutes: 60
@@ -335,12 +335,9 @@ jobs:
           images/riak/build.sh 3.4.2 "$TO_IMG"
           kind load docker-image "$IMG" "$FROM_IMG" "$TO_IMG" --name e2e
 
-      - name: Install the operator with the Helm chart
-        run: |
-          helm install openriak-operator charts/openriak-operator \
-            --namespace openriak-system --create-namespace \
-            --set image.tag="${IMG##*:}" --set image.pullPolicy=Never \
-            --wait --timeout 3m
+      # 1.2.1 is the last release without a NetworkPolicy and a cookie of its own per cluster.
+      - name: Upgrade the operator from release 1.2.1
+        run: hack/e2e-operator-upgrade.sh 1.2.1 "$FROM_IMG"
 
       - name: Upgrade a cluster with data
         run: hack/e2e-upgrade.sh "$FROM_IMG" "$TO_IMG"
@@ -350,7 +347,7 @@ jobs:
         run: |
           mkdir -p /tmp/diag && cd /tmp/diag
           kubectl get pods,pvc,events -A -o wide > cluster.txt || true
-          kubectl describe pods -n riak-upgrade > describe.txt || true
+          kubectl describe pods -A > describe.txt || true
           kubectl get riakclusters,riakusers,riakbuckets -A -o yaml > crs.yaml || true
           kubectl logs -n openriak-system deploy/openriak-operator --tail=3000 > operator.log || true
           for p in $(kubectl get pods -n riak-upgrade -o name); do

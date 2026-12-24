@@ -9,7 +9,10 @@ A `RiakCluster` is a set of Riak nodes. The operator reconciles it into:
 | Headless Service | `<cluster>-headless` | Node-to-node traffic and stable pod DNS |
 | ConfigMap | — | Exporter mapping, when monitoring is enabled |
 | `Certificate` | `<cluster>-tls` | When TLS is enabled |
-| `ServiceMonitor` | — | When monitoring is enabled and the Prometheus Operator CRDs exist |
+| `PodMonitor` or `ServiceMonitor` | — | When monitoring is enabled and the Prometheus Operator CRDs exist (`spec.monitoring.scrapeKind`) |
+| `NetworkPolicy` | `<cluster>` | Closes the node-to-node ports, see [Network isolation](../security.md#network-isolation) |
+| `PodDisruptionBudget` | `<cluster>` | Node drains take down one Riak node at a time |
+| Secret | `<cluster>-erlang-cookie` | Clusters created with operator 1.3.0 or later, see [Erlang cookie](../security.md#erlang-cookie) |
 
 By default the pods of one cluster have a **required** anti-affinity on `kubernetes.io/hostname`: each
 Riak node runs on a different Kubernetes node, so `spec.size` cannot exceed the number of schedulable
@@ -66,7 +69,7 @@ spec:
 |-------|------|---------|-------------|
 | `size` | int, 1–999 | **required** | Number of Riak nodes |
 | `image` | string | operator `--riak-image` (`ghcr.io/marthydavid/riak:3.2.6`) | Riak image. Changing it rolls the StatefulSet |
-| `imagePullPolicy` | string | Kubernetes default | `Always`, `IfNotPresent`, `Never` |
+| `imagePullPolicy` | string | `IfNotPresent` | `Always`, `IfNotPresent`, `Never` |
 | `resources` | ResourceRequirements | operator default (1 CPU / 2Gi requests) | Per-node CPU/memory. Changed without a restart where possible, see [Changing CPU and memory](#changing-cpu-and-memory) |
 | `storageClassName` | string | cluster default class | StorageClass of the data PVCs |
 | `storageSize` | quantity | `10Gi` | Size of each node's data volume. Can be raised later, see [Storage](#storage) |
@@ -270,10 +273,10 @@ kubectl get riakcluster
 |-------|---------|
 | `phase` | `Creating`, `Ready`, `Updating`, `Failed` |
 | `readyNodes` / `totalNodes` | Ready pods out of `spec.size` |
-| `conditions` | `Ready` with reason and message; during a rolling update also `UpdateInProgress`, `RolloutBlocked` (why the next node is not restarted yet) and `RolloutStalled` |
+| `conditions` | `Ready` with reason and message; during a rolling update also `UpdateInProgress`, `RolloutBlocked` (why the next node is not restarted yet) and `RolloutStalled`; `StorageResized` while volumes grow or cannot; `NetworkPolicyReady` when the operator left out its NetworkPolicy |
 | `members[]`, `nodeConditions[]` | Per node: `ready`, `health` (`Healthy`/`Unhealthy`/`Unknown`), `phase`, `storageReady`, storage class/size |
 | `securityEnabled` | Riak security has been enabled (done once, when the first user is created) |
-| `storageClassName`, `storageSize`, `ephemeralStorage` | The storage actually in use |
+| `storageClassName`, `storageSize`, `ephemeralStorage` | The storage the spec asks for. `StorageResized` and the PVCs say what the volumes have |
 | `tlsStatus` | `enabled`, `certManagerReady`, `certManagerError`, `interNodeReady`, `clientReady`, `trustedClientCAs`, `trustBundleError` |
 | `monitoringStatus` | `enabled`, `exporterReady`, `scrapeKind`, `scrapeObjectReady`, `exporterError` (`serviceMonitorReady` is deprecated) |
 | `buckets[]`, `users[]` | The RiakBuckets / RiakUsers targeting this cluster and whether they are ready |
@@ -284,9 +287,9 @@ Status is recomputed from live pods, PVCs and certificates about every 10 second
 
 - Raise `spec.size` to add nodes; the operator joins them to the ring.
 - **Do not lower `spec.size` on a cluster with data.** The operator does not run `riak-admin cluster leave`,
-  so the removed nodes never hand over their partitions and the ring keeps waiting for them. First run
-  `cluster leave` on the highest-numbered nodes, then `cluster plan` and `cluster commit`, wait until
-  `riak-admin transfers` is idle, and only then lower `spec.size`.
+  so the removed nodes never hand over their partitions and the ring keeps waiting for them. Running it by
+  hand first does not help while the operator runs: it joins a node that has left again, as long as
+  `spec.size` includes it. To end up with fewer nodes, move the data to a new, smaller cluster.
 - Changing `image`, `riakConfig`, `tls` or anything else in the pod template triggers a
   [rolling update](#rolling-updates).
 - Changing only `resources` usually [needs no restart](#changing-cpu-and-memory).

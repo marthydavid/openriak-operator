@@ -156,6 +156,13 @@ func (r *RiakClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 		}
 	}
 
+	// Only the cluster's own pods may reach the node-to-node ports (see isolation.go). Before the
+	// StatefulSet, whose absence marks a new cluster.
+	if err := r.reconcileNetworkPolicy(ctx, cluster); err != nil {
+		log.Error(err, "failed to reconcile NetworkPolicy")
+		return ctrl.Result{}, err
+	}
+
 	// Create StatefulSet
 	if err := r.reconcileStatefulSet(ctx, cluster); err != nil {
 		log.Error(err, "failed to reconcile StatefulSet")
@@ -180,12 +187,6 @@ func (r *RiakClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 	// A PodDisruptionBudget keeps node drains from taking two Riak nodes down at once.
 	if err := r.reconcilePodDisruptionBudget(ctx, cluster); err != nil {
 		log.Error(err, "failed to reconcile PodDisruptionBudget")
-		return ctrl.Result{}, err
-	}
-
-	// Only the cluster's own pods may reach the node-to-node ports (see isolation.go).
-	if err := r.reconcileNetworkPolicy(ctx, cluster); err != nil {
-		log.Error(err, "failed to reconcile NetworkPolicy")
 		return ctrl.Result{}, err
 	}
 

@@ -54,7 +54,7 @@ The operator creates a `NetworkPolicy` for every `RiakCluster`:
 | Ports | Who can connect |
 |---|---|
 | 4369 (epmd), Erlang distribution, 8099 (handoff), everything else | only the cluster's own Riak pods |
-| 8087 (protobuf), 8098 (HTTP), 8443 (HTTPS) | everyone, or `spec.networkPolicy.clientsFrom` |
+| 8087 (protobuf), 8098 (HTTP), 8443 (HTTPS, with `spec.tls.enabled`) | everyone, or `spec.networkPolicy.clientsFrom` |
 | 7979 (metrics exporter) | everyone, or `spec.networkPolicy.metricsFrom` |
 
 Name your clients where you can. It is the only protection against flaws Riak exposes before login:
@@ -76,16 +76,32 @@ Set both. The exporter fetches any URL its caller names, so an open port 7979 le
 
 - It works only if your network plugin enforces NetworkPolicies (OVN-Kubernetes, Calico, Cilium and kind do;
   plain flannel does not).
-- NetworkPolicies add up. For legacy `riak_repl` replication between clusters, add your own policy that
-  opens port 9080 on the pods labelled `app: riak, cluster: <name>`.
+- NetworkPolicies add up. For legacy `riak_repl` replication between clusters, or a listener on another port
+  that you set in `spec.riakConfig`, add your own policy that opens the port on the pods labelled
+  `app: riak, cluster: <name>`.
 - `spec.networkPolicy.enabled: false` removes it.
+
+### Together with your own policies
+
+Because policies add up, the operator's would open the client ports to everyone even if a policy of yours limits
+them. So the operator **leaves its policy out** in two cases, and says so in the `NetworkPolicyReady` condition of
+the `RiakCluster`:
+
+- `OtherPolicyFound`: the cluster was created before operator 1.3.0, one of your policies already restricts its
+  pods, and `spec.networkPolicy` is not set. Your policy stays the only one. To use the operator's, set `clientsFrom`
+  and `metricsFrom` to the clients you allow.
+- `NameTaken`: a policy that the operator did not create has the name of the cluster. Rename yours to get the
+  operator's.
+
+For a **new** cluster the operator always creates its policy. If your namespaces deny traffic by default, set
+`clientsFrom` and `metricsFrom` when you create the cluster.
 
 ## Erlang cookie
 
 Whoever reaches a node's distribution port and knows its cookie controls the node completely. The image's
 default cookie is `riak`, the same everywhere. The operator now gives each **new** cluster a random cookie in
 the Secret `<cluster>-erlang-cookie`. Keep that Secret: if it is lost while the cluster runs, the operator stops
-changing the pods and says so, because nodes with different cookies cannot talk to each other.
+changing the pods and says so in its log, because nodes with different cookies cannot talk to each other.
 
 **Existing clusters keep the cookie they have**, for the same reason; the NetworkPolicy is what protects them.
 A cluster that sets `distributed_cookie` in `spec.riakConfig` keeps using that value.
