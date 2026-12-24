@@ -212,12 +212,12 @@ func (r *RiakClusterReconciler) reconcileMonitoringConfigMap(ctx context.Context
 }
 
 // exporterContainer builds the metrics sidecar for the Riak pod.
-func exporterContainer(cluster *riakv1.RiakCluster) corev1.Container {
+func exporterContainer(cluster *riakv1.RiakCluster, useTLS bool) corev1.Container {
 	image := defaultExporterImage
 	if cluster.Spec.Monitoring.ExporterImage != "" {
 		image = cluster.Spec.Monitoring.ExporterImage
 	}
-	return corev1.Container{
+	c := corev1.Container{
 		Name:  exporterContainerName,
 		Image: image,
 		Args:  []string{"--config.file=/config/config.yml"},
@@ -249,6 +249,10 @@ func exporterContainer(cluster *riakv1.RiakCluster) corev1.Container {
 			},
 		},
 	}
+	if useTLS {
+		addExporterTLS(&c)
+	}
+	return c
 }
 
 // exporterConfigVolume returns the ConfigMap volume for the sidecar: the
@@ -286,8 +290,8 @@ func scrapeObjectName(cluster *riakv1.RiakCluster) string { return cluster.Name 
 
 // exporterEndpoint is the scrape endpoint, identical for both monitor kinds:
 // the exporter's /probe path, pointed at the pod-local Riak /stats.
-func exporterEndpoint() map[string]interface{} {
-	return map[string]interface{}{
+func exporterEndpoint(cluster *riakv1.RiakCluster, useTLS bool) map[string]interface{} {
+	endpoint := map[string]interface{}{
 		"port": riakMetricsPortName,
 		"path": "/probe",
 		"params": map[string]interface{}{
@@ -296,6 +300,16 @@ func exporterEndpoint() map[string]interface{} {
 		},
 		"interval": "30s",
 	}
+	if useTLS {
+		endpoint["scheme"] = "https"
+		endpoint["tlsConfig"] = map[string]interface{}{
+			"ca": map[string]interface{}{"secret": map[string]interface{}{
+				"name": exporterTLSName(cluster.Name), "key": caCertSecretKey,
+			}},
+			"serverName": exporterServerName(cluster),
+		}
+	}
+	return endpoint
 }
 
 // reconcileScrapeObject makes the cluster's Prometheus Operator scrape object
@@ -346,8 +360,12 @@ func (r *RiakClusterReconciler) reconcileMonitor(
 	obj.SetGroupVersionKind(gvk)
 	obj.SetName(scrapeObjectName(cluster))
 	obj.SetNamespace(cluster.Namespace)
+	useTLS, err := r.exporterUsesTLS(ctx, cluster)
+	if err != nil {
+		return err
+	}
 
-	_, err := controllerutil.CreateOrUpdate(ctx, r.Client, obj, func() error {
+	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, obj, func() error {
 		spec := map[string]interface{}{
 			"selector": map[string]interface{}{
 				"matchLabels": map[string]interface{}{
@@ -355,7 +373,7 @@ func (r *RiakClusterReconciler) reconcileMonitor(
 					"cluster": cluster.Name,
 				},
 			},
-			endpointsField: []interface{}{exporterEndpoint()},
+			endpointsField: []interface{}{exporterEndpoint(cluster, useTLS)},
 		}
 		// Copy the cluster label onto the series so dashboards and alerts can
 		// group by cluster, whichever monitor kind is used.
@@ -396,9 +414,9 @@ func (r *RiakClusterReconciler) deleteMonitor(
 
 // monitoringSidecars returns the metrics exporter sidecar(s) for the pod, or an
 // empty slice when monitoring is disabled.
-func monitoringSidecars(cluster *riakv1.RiakCluster) []corev1.Container {
+func monitoringSidecars(cluster *riakv1.RiakCluster, exporterTLS bool) []corev1.Container {
 	if !monitoringEnabled(cluster) {
 		return nil
 	}
-	return []corev1.Container{exporterContainer(cluster)}
+	return []corev1.Container{exporterContainer(cluster, exporterTLS)}
 }

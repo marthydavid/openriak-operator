@@ -49,15 +49,26 @@ var requiredMetrics = []string{
 	"riak_node_get_fsm_time_95",
 }
 
+// exporterTLS: the harness never sets spec.monitoring.tls, so the metrics follow the cluster's TLS.
+func exporterTLS(cl riakv1.RiakCluster) bool { return cl.Spec.TLS != nil && cl.Spec.TLS.Enabled }
+
 // scrapeMetrics fetches the exporter's Riak probe from one pod through the
 // apiserver pod proxy, so it works from outside the cluster and needs neither
-// a shell in the distroless exporter image nor a Prometheus.
-func scrapeMetrics(ns, pod string) (string, error) {
+// a shell in the distroless exporter image nor a Prometheus. That proxy checks no
+// certificate, so on a cluster with TLS it runs curl in the Riak container
+// instead, which checks the CA and the name like Prometheus does.
+func scrapeMetrics(ns, pod string, tls bool) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	q := url.Values{"module": {"riak"}, "target": {"http://127.0.0.1:8098/stats"}}
 	raw := fmt.Sprintf("/api/v1/namespaces/%s/pods/%s:7979/proxy/probe?%s", ns, pod, q.Encode())
-	out, err := exec.CommandContext(ctx, "kubectl", "get", "--raw", raw).CombinedOutput()
+	args := []string{"get", "--raw", raw}
+	if tls {
+		host := fmt.Sprintf("%s.%s.svc:7979", pod[:strings.LastIndexByte(pod, '-')], ns)
+		args = []string{"exec", "-n", ns, pod, "-c", "riak", "--", "curl", "-sSf",
+			"--cacert", "/etc/riak/certs/ca.crt", "--resolve", host + ":127.0.0.1", "https://" + host + "/probe?" + q.Encode()}
+	}
+	out, err := exec.CommandContext(ctx, "kubectl", args...).CombinedOutput()
 	if err != nil {
 		return string(out), fmt.Errorf("scrape %s: %w: %s", pod, err, strings.TrimSpace(string(out)))
 	}
@@ -150,7 +161,7 @@ func verifyMetrics(ctx context.Context, c client.Client, o opts) ([]string, erro
 			go func() {
 				defer wg.Done()
 				defer func() { <-sem }()
-				body, err := scrapeMetrics(o.namespace, pod)
+				body, err := scrapeMetrics(o.namespace, pod, exporterTLS(cl))
 				if err != nil {
 					fail("%v", err)
 					return
@@ -295,7 +306,7 @@ func scrapeCluster(ns string, cl riakv1.RiakCluster) (map[string]map[string]floa
 	out := map[string]map[string]float64{}
 	for i := int32(0); i < cl.Spec.Size; i++ {
 		pod := fmt.Sprintf("%s-%d", cl.Name, i)
-		body, err := scrapeMetrics(ns, pod)
+		body, err := scrapeMetrics(ns, pod, exporterTLS(cl))
 		if err != nil {
 			return nil, err
 		}

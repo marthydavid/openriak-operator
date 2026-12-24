@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"maps"
 	"reflect"
 	"sort"
 	"strings"
@@ -164,6 +165,10 @@ func (r *RiakClusterReconciler) Reconcile(ctx context.Context, req ctrl.Request)
 			log.Error(err, "failed to reconcile monitoring ConfigMap")
 			return ctrl.Result{}, err
 		}
+		if err := r.reconcileExporterTLS(ctx, cluster); err != nil {
+			log.Error(err, "failed to reconcile TLS for the metrics exporter")
+			return ctrl.Result{}, err
+		}
 	}
 
 	// Create StatefulSet
@@ -227,8 +232,14 @@ func (r *RiakClusterReconciler) reconcileTLSCertificate(ctx context.Context, clu
 		return fmt.Errorf("spec.tls.certManager.issuerName must be set when tls.enabled is true")
 	}
 
-	cert := buildClusterCertificate(cluster)
+	return r.applyCertificate(ctx, cluster, buildClusterCertificate(cluster), "dnsNames")
+}
 
+// applyCertificate creates the Certificate, or updates the given fields of its spec and leaves the
+// others as they are.
+func (r *RiakClusterReconciler) applyCertificate(
+	ctx context.Context, cluster *riakv1.RiakCluster, cert *unstructured.Unstructured, managed ...string,
+) error {
 	// Set owner reference so the Certificate is garbage-collected with the cluster.
 	if err := controllerutil.SetControllerReference(cluster, cert, r.Scheme); err != nil {
 		return fmt.Errorf("setting controller reference on TLS certificate: %w", err)
@@ -248,18 +259,37 @@ func (r *RiakClusterReconciler) reconcileTLSCertificate(ctx context.Context, clu
 	if err != nil {
 		return err
 	}
-	// Keep the SANs in step with the cluster (Erlang distribution TLS lists every pod
-	// FQDN, so scaling or enabling it changes them). Only dnsNames is managed here;
-	// the rest of the Certificate stays as created.
-	want, _, _ := unstructured.NestedSlice(cert.Object, "spec", "dnsNames")
-	have, _, _ := unstructured.NestedSlice(existing.Object, "spec", "dnsNames")
-	if reflect.DeepEqual(want, have) {
+	// Keep the SANs in step with the cluster: Erlang distribution TLS lists every pod
+	// FQDN, so scaling or enabling it changes them.
+	have, want := existing.Object["spec"].(map[string]interface{}), cert.Object["spec"].(map[string]interface{})
+	changed := false
+	for _, field := range managed {
+		// cert-manager may add defaults to an object such as issuerRef: compare what was set.
+		if w, ok := want[field].(map[string]interface{}); ok {
+			if h, ok := have[field].(map[string]interface{}); ok && maps.Equal(w, subset(h, w)) {
+				continue
+			}
+		} else if reflect.DeepEqual(want[field], have[field]) {
+			continue
+		}
+		have[field] = want[field]
+		changed = true
+	}
+	if !changed {
 		return nil
 	}
-	if err := unstructured.SetNestedSlice(existing.Object, want, "spec", "dnsNames"); err != nil {
-		return err
-	}
 	return r.Update(ctx, existing)
+}
+
+// subset returns the entries of m whose keys are in keys.
+func subset(m, keys map[string]interface{}) map[string]interface{} {
+	out := map[string]interface{}{}
+	for k := range keys {
+		if v, ok := m[k]; ok {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 func (r *RiakClusterReconciler) reconcileStatefulSet(ctx context.Context, cluster *riakv1.RiakCluster) error {
@@ -395,6 +425,13 @@ func (r *RiakClusterReconciler) reconcileStatefulSet(ctx context.Context, cluste
 	if monitoringEnabled(cluster) {
 		podVolumes = append(podVolumes, exporterConfigVolume(cluster))
 	}
+	exporterTLS, err := r.exporterUsesTLS(ctx, cluster)
+	if err != nil {
+		return err
+	}
+	if exporterTLS {
+		podVolumes = append(podVolumes, exporterTLSVolume(cluster))
+	}
 	// Ephemeral storage backs the data dir with an emptyDir instead of a PVC, for
 	// test clusters without a dynamic provisioner. emptyDir is one of the few
 	// volume types OpenShift's restricted-v2 SCC permits without extra grants.
@@ -524,7 +561,7 @@ func (r *RiakClusterReconciler) reconcileStatefulSet(ctx context.Context, cluste
 								FailureThreshold:    2,
 							},
 						},
-					}, monitoringSidecars(cluster)...),
+					}, monitoringSidecars(cluster, exporterTLS)...),
 					TerminationGracePeriodSeconds: ptr(terminationGracePeriod(cluster)),
 					Affinity:                      riakAffinity(cluster),
 				},
@@ -943,6 +980,12 @@ func (r *RiakClusterReconciler) monitoringStatus(ctx context.Context, cluster *r
 	}
 	if len(pods) == 0 {
 		status.ExporterError = "no Riak pods exist yet"
+	}
+	if exporterTLSWanted(cluster) && status.ExporterError == "" {
+		if useTLS, err := r.exporterUsesTLS(ctx, cluster); err == nil && !useTLS {
+			status.ExporterError = fmt.Sprintf("still serving HTTP: waiting for the Secret %s with tls.crt, tls.key and ca.crt",
+				exporterTLSName(cluster.Name))
+		}
 	}
 
 	status.ScrapeKind = scrapeKind(cluster)

@@ -160,10 +160,42 @@ kubectl port-forward pod/my-cluster-0 7979:7979 &
 curl -s 'localhost:7979/probe?module=riak&target=http://127.0.0.1:8098/stats' | grep '^riak_'
 ```
 
+With [HTTPS](#metrics-over-https), use `curl -sk https://localhost:7979/...` instead, or `<pod>` as `https:<pod>` in the next command.
+
 Or without a port-forward, through the apiserver:
 `kubectl get --raw '/api/v1/namespaces/<ns>/pods/<pod>:7979/proxy/probe?module=riak&target=http://127.0.0.1:8098/stats'`.
 `status.monitoringStatus.exporterReady` is true once every node's sidecar is ready. The
 [scale test](scaling.md#verifying-riak-metrics) automates this check across a whole fleet.
+
+### Metrics over HTTPS
+
+On a cluster with `spec.tls`, the exporter serves its metrics over HTTPS. Other clusters serve plain HTTP.
+
+- cert-manager issues a certificate for the exporter into the Secret `<cluster>-tls-metrics`, from the issuer in
+  `spec.tls.certManager`. A renewed certificate needs no restart.
+- The PodMonitor or ServiceMonitor of the operator uses HTTPS and checks the certificate against `ca.crt` in that Secret.
+- **If you scrape the exporter yourself**, use HTTPS, trust `ca.crt` from the Secret and expect the server name
+  `<cluster>.<namespace>.svc`:
+
+  ```yaml
+  scheme: https
+  tlsConfig:
+    ca:
+      secret:
+        name: my-cluster-tls-metrics
+        key: ca.crt
+    serverName: my-cluster.my-namespace.svc
+  ```
+
+- A running cluster moves to HTTPS once the Secret has `tls.crt`, `tls.key` and `ca.crt`; the nodes restart one at a
+  time. Until then it stays on HTTP and `status.monitoringStatus.exporterError` says what is missing. While the nodes
+  restart, Prometheus cannot scrape those that still serve HTTP.
+- `spec.monitoring.tls.enabled: false` keeps plain HTTP.
+
+This encrypts the way from Prometheus to the exporter and proves which exporter answers. It does not limit who can
+read the metrics; `spec.networkPolicy.metricsFrom` [does that](security.md#network-isolation). The exporter reads Riak's
+statistics inside the pod, over HTTP and without a login. It gets no Riak user on purpose: any user of Riak 3.4 can call
+the endpoints that delete data, and the exporter fetches every URL its callers name.
 
 ### Choosing the scrape object
 

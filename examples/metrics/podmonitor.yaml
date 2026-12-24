@@ -28,3 +28,11 @@ spec:
         target: ["http://127.0.0.1:8098/stats"]
       interval: 30s
       scrapeTimeout: 10s
+      # For a cluster with spec.tls, whose metrics are served over HTTPS:
+      # scheme: https
+      # tlsConfig:
+      #   ca:
+      #     secret:
+      #       name: my-cluster-tls-metrics
+      #       key: ca.crt
+      #   serverName: my-cluster.default.svc

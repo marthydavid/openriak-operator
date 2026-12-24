@@ -35,6 +35,8 @@ import (
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	riakv1 "github.com/marthydavid/openriak-operator/api/v1"
@@ -528,6 +530,191 @@ var _ = Describe("RiakCluster Controller", func() {
 			generated := &corev1.ConfigMap{}
 			err = k8sClient.Get(ctx, types.NamespacedName{Name: clusterName + "-metrics-exporter", Namespace: ns}, generated)
 			Expect(errors.IsNotFound(err)).To(BeTrue(), "the built-in mapping must not be generated")
+		})
+	})
+
+	Context("metrics over HTTPS", func() {
+		const clusterName = "metrics-tls-cluster"
+		nn := types.NamespacedName{Name: clusterName, Namespace: ns}
+		tlsName := types.NamespacedName{Name: clusterName + "-tls-metrics", Namespace: ns}
+
+		create := func(monitoringTLS *riakv1.MonitoringTLS) {
+			Expect(k8sClient.Create(ctx, &riakv1.RiakCluster{
+				ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: ns},
+				Spec: riakv1.RiakClusterSpec{
+					Size:       1,
+					Image:      "basho/riak-kv:latest",
+					TLS:        &riakv1.TLSConfig{Enabled: true, CertManager: &riakv1.CertManagerConfig{IssuerName: "ca"}},
+					Monitoring: &riakv1.MonitoringConfig{Enabled: true, TLS: monitoringTLS},
+				},
+			})).To(Succeed())
+		}
+		update := func(change func(*riakv1.RiakClusterSpec)) error {
+			c := &riakv1.RiakCluster{}
+			Expect(k8sClient.Get(ctx, nn, c)).To(Succeed())
+			change(&c.Spec)
+			return k8sClient.Update(ctx, c)
+		}
+		// The operator may not list Secrets, so reading one through its cache hangs for good.
+		reconcileOnce := func() {
+			wc, err := client.NewWithWatch(cfg, client.Options{Scheme: k8sClient.Scheme()})
+			Expect(err).NotTo(HaveOccurred())
+			cached := interceptor.NewClient(wc, interceptor.Funcs{
+				Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+					if _, ok := obj.(*corev1.Secret); ok {
+						return fmt.Errorf("read of Secret %s through the cache", key.Name)
+					}
+					return c.Get(ctx, key, obj, opts...)
+				},
+			})
+			r := &RiakClusterReconciler{Client: cached, APIReader: k8sClient, Scheme: k8sClient.Scheme()}
+			_, err = r.Reconcile(ctx, reconcile.Request{NamespacedName: nn})
+			Expect(err).NotTo(HaveOccurred())
+		}
+		statefulSet := func() *appsv1.StatefulSet {
+			sts := &appsv1.StatefulSet{}
+			Expect(k8sClient.Get(ctx, nn, sts)).To(Succeed())
+			return sts
+		}
+		exporter := func() corev1.Container {
+			for _, c := range statefulSet().Spec.Template.Spec.Containers {
+				if c.Name == exporterContainerName {
+					return c
+				}
+			}
+			Fail("no exporter")
+			return corev1.Container{}
+		}
+		endpoint := func() map[string]interface{} {
+			pm := newMonitor("PodMonitor")
+			Expect(k8sClient.Get(ctx, types.NamespacedName{Name: clusterName + "-metrics", Namespace: ns}, pm)).To(Succeed())
+			eps, _, _ := unstructured.NestedSlice(pm.Object, "spec", "podMetricsEndpoints")
+			Expect(eps).To(HaveLen(1))
+			return eps[0].(map[string]interface{})
+		}
+		expectHTTP := func() {
+			Expect(exporter().Args).To(Equal([]string{"--config.file=/config/config.yml"}))
+			Expect(exporter().ReadinessProbe.TCPSocket).NotTo(BeNil())
+			Expect(endpoint()).NotTo(HaveKey("scheme"))
+			Expect(endpoint()).NotTo(HaveKey("tlsConfig"))
+		}
+		expectHTTPS := func() {
+			Expect(exporter().Args).To(ContainElement("--web.config.file=/tls/web.yml"))
+			Expect(exporter().ReadinessProbe.TCPSocket).To(BeNil())
+			Expect(exporter().ReadinessProbe.HTTPGet.Scheme).To(Equal(corev1.URISchemeHTTPS))
+			Expect(endpoint()).To(HaveKeyWithValue("scheme", "https"))
+			Expect(endpoint()).To(HaveKeyWithValue("tlsConfig", map[string]interface{}{
+				"ca":         map[string]interface{}{"secret": map[string]interface{}{"name": tlsName.Name, "key": "ca.crt"}},
+				"serverName": clusterName + "." + ns + ".svc",
+			}))
+		}
+		exporterError := func() string {
+			c := &riakv1.RiakCluster{}
+			Expect(k8sClient.Get(ctx, nn, c)).To(Succeed())
+			return c.Status.MonitoringStatus.ExporterError
+		}
+		issue := func(keys ...string) {
+			secret := &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: tlsName.Name, Namespace: ns}, Data: map[string][]byte{}}
+			_ = k8sClient.Delete(ctx, secret)
+			for _, k := range keys {
+				secret.Data[k] = []byte("x")
+			}
+			Expect(k8sClient.Create(ctx, secret)).To(Succeed())
+		}
+		AfterEach(func() {
+			cleanupCluster(clusterName)
+			_ = k8sClient.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: tlsName.Name, Namespace: ns}})
+			_ = k8sClient.Delete(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: tlsName.Name, Namespace: ns}})
+			cert := &unstructured.Unstructured{}
+			cert.SetGroupVersionKind(certificateGVK)
+			cert.SetName(tlsName.Name)
+			cert.SetNamespace(ns)
+			_ = k8sClient.Delete(ctx, cert)
+			_ = k8sClient.Delete(ctx, &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: clusterName, Namespace: ns}})
+		})
+
+		It("is the default for a new cluster with TLS", func() {
+			create(nil)
+			reconcileOnce()
+			expectHTTPS()
+			cm := &corev1.ConfigMap{}
+			Expect(k8sClient.Get(ctx, tlsName, cm)).To(Succeed())
+			Expect(cm.Data["web.yml"]).To(And(ContainSubstring("cert_file: /tls/tls.crt"), ContainSubstring("key_file: /tls/tls.key")))
+		})
+
+		It("moves a running cluster only when the certificate is there, and blocks nothing until then", func() {
+			create(&riakv1.MonitoringTLS{Enabled: ptr(false)})
+			reconcileOnce()
+			expectHTTP()
+			before := statefulSet().Spec.Template
+
+			By("dropping the opt-out, which is what an operator upgrade looks like")
+			Expect(update(func(s *riakv1.RiakClusterSpec) { s.Monitoring.TLS = nil; s.Size = 3 })).To(Succeed())
+			reconcileOnce()
+			expectHTTP()
+			Expect(statefulSet().Spec.Template).To(Equal(before))
+			Expect(*statefulSet().Spec.Replicas).To(Equal(int32(3)))
+
+			By("following a corrected issuer")
+			Expect(update(func(s *riakv1.RiakClusterSpec) { s.TLS.CertManager.IssuerName = "other" })).To(Succeed())
+			reconcileOnce()
+			cert := &unstructured.Unstructured{}
+			cert.SetGroupVersionKind(certificateGVK)
+			Expect(k8sClient.Get(ctx, tlsName, cert)).To(Succeed())
+			issuer, _, _ := unstructured.NestedString(cert.Object, "spec", "issuerRef", "name")
+			Expect(issuer).To(Equal("other"))
+			names, _, _ := unstructured.NestedStringSlice(cert.Object, "spec", "dnsNames")
+			Expect(names).To(ContainElement(clusterName + "." + ns + ".svc"))
+			usages, _, _ := unstructured.NestedStringSlice(cert.Object, "spec", "usages")
+			Expect(usages).NotTo(ContainElement("client auth"))
+
+			By("staying on HTTP while Prometheus would have no CA to check against")
+			issue("tls.crt", "tls.key")
+			reconcileOnce()
+			expectHTTP()
+
+			By("switching once the Secret is complete")
+			issue("tls.crt", "tls.key", "ca.crt")
+			reconcileOnce()
+			expectHTTPS()
+
+			By("staying on HTTPS when the Secret is lost")
+			Expect(k8sClient.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: tlsName.Name, Namespace: ns}})).To(Succeed())
+			reconcileOnce()
+			expectHTTPS()
+
+			By("going back to HTTP on request")
+			Expect(update(func(s *riakv1.RiakClusterSpec) { s.Monitoring.TLS = &riakv1.MonitoringTLS{Enabled: ptr(false)} })).To(Succeed())
+			reconcileOnce()
+			expectHTTP()
+			Expect(statefulSet().Spec.Template).To(Equal(before))
+		})
+
+		It("says in the status what it waits for", func() {
+			create(&riakv1.MonitoringTLS{Enabled: ptr(false)})
+			reconcileOnce()
+			pod := &corev1.Pod{
+				ObjectMeta: metav1.ObjectMeta{Name: clusterName + "-0", Namespace: ns, Labels: map[string]string{"app": "riak", "cluster": clusterName}},
+				Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: "riak", Image: "x"}, {Name: exporterContainerName, Image: "x"}}},
+			}
+			Expect(k8sClient.Create(ctx, pod)).To(Succeed())
+			DeferCleanup(func() { _ = k8sClient.Delete(ctx, pod, client.GracePeriodSeconds(0)) })
+			pod.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "riak", Ready: true}, {Name: exporterContainerName, Ready: true}}
+			Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
+			reconcileOnce()
+			Expect(exporterError()).To(BeEmpty())
+
+			Expect(update(func(s *riakv1.RiakClusterSpec) { s.Monitoring.TLS = nil })).To(Succeed())
+			reconcileOnce()
+			Expect(exporterError()).To(And(ContainSubstring("still serving HTTP"), ContainSubstring(tlsName.Name)))
+		})
+
+		It("is refused without TLS on the cluster", func() {
+			create(nil)
+			Expect(update(func(s *riakv1.RiakClusterSpec) {
+				s.TLS = nil
+				s.Monitoring.TLS = &riakv1.MonitoringTLS{Enabled: ptr(true)}
+			})).To(MatchError(ContainSubstring("requires spec.tls.enabled")))
 		})
 	})
 

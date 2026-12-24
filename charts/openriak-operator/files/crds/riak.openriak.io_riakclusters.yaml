@@ -130,6 +130,18 @@ spec:
                     - ServiceMonitor
                     - None
                     type: string
+                  tls:
+                    description: TLS configures HTTPS for the metrics. On by default
+                      for clusters with spec.tls.
+                    properties:
+                      enabled:
+                        description: |-
+                          Enabled makes the exporter serve HTTPS instead of HTTP. Defaults to spec.tls.enabled.
+                          cert-manager issues its certificate into the Secret <cluster>-tls-metrics, from the
+                          issuer in spec.tls.certManager, and the PodMonitor or ServiceMonitor checks it against
+                          the CA in that Secret. A change restarts the Riak nodes one at a time.
+                        type: boolean
+                    type: object
                 required:
                 - enabled
                 type: object
@@ -955,6 +967,11 @@ spec:
             required:
             - size
             type: object
+            x-kubernetes-validations:
+            - message: spec.monitoring.tls.enabled requires spec.tls.enabled
+              rule: '!has(self.monitoring) || !has(self.monitoring.tls) || !has(self.monitoring.tls.enabled)
+                || !self.monitoring.tls.enabled || (has(self.tls) && has(self.tls.enabled)
+                && self.tls.enabled)'
           status:
             description: RiakClusterStatus defines the observed state of RiakCluster.
             properties:

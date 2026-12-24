@@ -581,7 +581,7 @@ func (st *soakState) record(o opts, s soakSample, cl *riakv1.RiakCluster) {
 		return
 	}
 	for _, p := range st.pods {
-		if body, err := scrapeMetrics(o.namespace, p.Name); err == nil {
+		if body, err := scrapeMetrics(o.namespace, p.Name, exporterTLS(*cl)); err == nil {
 			st.art.writeMetrics(s.At, p.Name, parseMetrics(body))
 		}
 	}
