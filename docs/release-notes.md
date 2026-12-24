@@ -28,12 +28,16 @@ the CRDs yourself, apply them before the operator.
 
 - A new or growing cluster could stay in `Creating` for good. Riak refuses to commit joins while its ring still settles;
   the operator ignored that and never tried again. It now does, and logs Riak's reply. A cluster stuck this way recovers
-  after the upgrade.
+  after the upgrade, unless something else is staged as well, such as a change of yours or a node that no longer exists.
+  The log then names it.
+- A cluster whose nodes have a location (`riak-admin cluster location`) was never `Ready`.
 
 ### Good to know
 
 - **Going back to 1.3.0** works. Clusters with both TLS and monitoring then restart once more, and their metrics are on
   HTTP again.
+  Wait until the restart for HTTPS has finished first. Otherwise the nodes that were already restarted do so again without
+  waiting for transfers.
 
 ## Riak image 3.4.2, rebuilt
 

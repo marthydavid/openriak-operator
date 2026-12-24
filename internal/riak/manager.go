@@ -55,14 +55,14 @@ func (m *Manager) ReconcileMembership(ctx context.Context, cluster *riakv1.RiakC
 	}
 
 	seedNode := ""
-	inRing := make(map[string]bool, len(seedMembers))
+	inSeedRing := make(map[string]string, len(seedMembers)) // node name -> status
 	valid := 0
 	for _, mem := range seedMembers {
-		inRing[mem.Node] = true
+		inSeedRing[mem.Node] = mem.Status
 		if mem.Status == memberStatusValid {
 			valid++
 		}
-		if mem.Node == "riak@"+seed || strings.HasPrefix(mem.Node, "riak@"+seed+".") {
+		if isNodeOf(mem.Node, seed) {
 			seedNode = mem.Node
 		}
 	}
@@ -82,20 +82,24 @@ func (m *Manager) ReconcileMembership(ctx context.Context, cluster *riakv1.RiakC
 		if pod == seed {
 			continue
 		}
-		if slices.ContainsFunc(seedMembers, func(mem ClusterMember) bool {
-			return mem.Status == memberStatusJoining && strings.HasPrefix(mem.Node+".", "riak@"+pod+".")
-		}) {
-			uncommitted = true
-			continue
-		}
 		members, err := m.executor.MemberStatus(ctx, cluster.Namespace, pod, "riak")
 		if err != nil {
 			return false, fmt.Errorf("member-status on %s: %w", pod, err)
 		}
-		// Only a standalone node (a ring of exactly itself) is joined. A node that
-		// already sees other members is either in the seed's ring or a stray ring
-		// that needs an operator, so it is never re-joined automatically.
-		if len(members) != 1 || inRing[members[0].Node] {
+		if len(members) != 1 {
+			// It sees other members: either it is in the seed's ring, perhaps with its join still
+			// to be committed, or in a stray ring that needs a person and is left alone.
+			for _, mem := range members {
+				if isNodeOf(mem.Node, pod) && inSeedRing[mem.Node] == memberStatusJoining {
+					uncommitted = true
+				}
+			}
+			continue
+		}
+		// A standalone node (a ring of exactly itself) is joined. If the seed has it as joining, it
+		// lost its data since: committing that join would leave it outside the ring it is counted in.
+		// Any other status is a committed join the node has not heard of yet.
+		if status := inSeedRing[members[0].Node]; status != "" && status != memberStatusJoining {
 			continue
 		}
 		m.log.Info("joining node to cluster", "cluster", cluster.Name, "pod", pod, "target", seedNode)
@@ -107,21 +111,42 @@ func (m *Manager) ReconcileMembership(ctx context.Context, cluster *riakv1.RiakC
 
 	if uncommitted {
 		// Re-check on the next reconcile once the ring settles.
-		return false, m.commitJoins(ctx, cluster.Namespace, seed)
+		return false, m.commitJoins(ctx, cluster.Namespace, seed, podNames)
 	}
 	return valid == len(podNames), nil
 }
 
-// commitJoins plans and commits the staged joins. Riak refuses both while the ring has not converged,
-// which is likely right after a join, and riak-admin exits 0 all the same: only its reply tells. The
-// caller tries again on the next reconcile.
-func (m *Manager) commitJoins(ctx context.Context, namespace, seed string) error {
+// isNodeOf reports whether an Erlang node name (riak@<pod>[.<domain>]) belongs to the pod.
+func isNodeOf(node, pod string) bool {
+	return strings.HasPrefix(node+".", "riak@"+pod+".")
+}
+
+// commitJoins plans and commits the staged joins of podNames. Riak refuses both while the ring has
+// not converged, which is likely right after a join, and riak-admin exits 0 all the same: only its
+// reply tells. The caller tries again on the next reconcile.
+//
+// A commit applies everything that is staged. It must not carry out what someone else staged, nor
+// add a node whose pod is gone: Riak would give it partitions and never settle again.
+func (m *Manager) commitJoins(ctx context.Context, namespace, seed string, podNames []string) error {
 	plan, err := m.executor.ExecuteRiakAdmin(ctx, namespace, seed, "riak", "cluster", "plan")
 	if err != nil {
 		return fmt.Errorf("cluster plan: %w", err)
 	}
 	if strings.Contains(plan, "There are no staged changes") {
-		return nil // committed already, and the ring is about to show it
+		return nil // the seed has not heard of the join yet, or it is committed already
+	}
+	changes, ok := stagedChanges(plan)
+	if !ok {
+		return fmt.Errorf("riak has not planned the joins yet, trying again: %s", compactOutput(plan))
+	}
+	for _, change := range changes {
+		f := strings.Fields(change)
+		if len(f) != 2 || f[0] != "join" || !slices.ContainsFunc(podNames, func(pod string) bool {
+			return isNodeOf(strings.Trim(f[1], "'"), pod)
+		}) {
+			return fmt.Errorf("not committing the joins, because this is staged as well: %q; "+
+				"commit it yourself, or drop everything staged with riak-admin cluster clear", strings.Join(f, " "))
+		}
 	}
 	reply, err := m.executor.ExecuteRiakAdmin(ctx, namespace, seed, "riak", "cluster", "commit")
 	if err != nil {
@@ -131,6 +156,35 @@ func (m *Manager) commitJoins(ctx context.Context, namespace, seed string) error
 		return fmt.Errorf("riak has not committed the joins yet, trying again: %s", compactOutput(reply))
 	}
 	return nil
+}
+
+// stagedChanges returns the rows of the first table of `riak-admin cluster plan`, or false if the
+// reply has none:
+//
+//	=============================== Staged Changes ================================
+//	Action         Details(s)
+//	-------------------------------------------------------------------------------
+//	join           'riak@riak-1.riak-headless.ns.svc.cluster.local'
+//	-------------------------------------------------------------------------------
+func stagedChanges(plan string) ([]string, bool) {
+	_, table, found := strings.Cut(plan, "Staged Changes")
+	if !found {
+		return nil, false
+	}
+	var rows []string
+	rules := 0
+	for _, line := range strings.Split(table, "\n") {
+		line = strings.TrimSpace(line)
+		switch {
+		case strings.HasPrefix(line, "---"):
+			if rules++; rules == 2 {
+				return rows, len(rows) > 0
+			}
+		case rules == 1 && line != "":
+			rows = append(rows, line)
+		}
+	}
+	return nil, false
 }
 
 // ConfigureNode sets Riak configuration for a specific node.

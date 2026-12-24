@@ -185,11 +185,12 @@ func (e *Executor) MemberStatus(ctx context.Context, namespace, podName, contain
 // parseMemberStatus extracts the rows of the member-status table:
 //
 //	valid     100.0%      --      riak@node-0
+//	valid      33.3%      --      riak@node-1 (rack2)
 func parseMemberStatus(output string) []ClusterMember {
 	var members []ClusterMember
 	for _, line := range strings.Split(output, "\n") {
 		f := strings.Fields(line)
-		if len(f) != 4 || !strings.HasPrefix(f[3], "riak@") {
+		if len(f) < 4 || !strings.HasPrefix(f[3], "riak@") {
 			continue
 		}
 		switch f[0] {
