@@ -1,5 +1,90 @@
 # Release notes
 
+## Operator 1.3.0 / chart 1.3.0
+
+Riak 3.4.2 fixes five vulnerabilities that let a remote client crash a node, a killed node no longer hides its newest
+data, and CPU, memory and volumes of a running cluster can be changed. **The first two are fixes in the Riak images,
+which your clusters do not get by upgrading the operator**: see [below](#get-the-rebuilt-riak-images).
+
+!!! warning "What upgrading the operator does to existing clusters"
+    - **Each cluster gets a NetworkPolicy**, without a restart. The client and metrics ports stay open to everyone;
+      all other ports are closed to everything but the cluster's own pods. If something outside the cluster uses
+      another port, for example `riak_repl` on 9080 or a listener you set in `spec.riakConfig`, add a NetworkPolicy
+      for it right after the upgrade, or set `spec.networkPolicy.enabled: false`.
+    - **If a NetworkPolicy of yours already restricts the Riak pods, the operator leaves its own out** and says so in
+      the `NetworkPolicyReady` condition, because it would open the client ports again.
+      [What to do then](security.md#together-with-your-own-policies).
+    - **Clusters with `spec.monitoring.enabled` restart once**, one node at a time, for the new exporter sidecar
+      (`quay.io/prometheuscommunity/json-exporter:v0.8.0`; mirror it if your cluster is offline). Other clusters do
+      not restart.
+    - **A larger `spec.storageSize` that 1.2.1 failed on is applied**: the volumes grow, which cannot be undone.
+
+The `RiakCluster` CRD has new optional fields and the operator needs more permissions; `helm upgrade` applies both.
+If you manage the CRDs yourself, apply `config/crd/bases` from the `v1.3.0` tag **before** the operator, otherwise
+`spec.networkPolicy` cannot be set. With `rbac.create=false`, copy the new rules from the chart's `rbac.yaml` first.
+
+### Get the rebuilt Riak images
+
+| Image | Platforms | Digest |
+|---|---|---|
+| `ghcr.io/marthydavid/riak:3.4.2` | amd64, arm64 | `sha256:61eb9c58aef63295c81788604d83649916f5ca5dfc163916d977e6536e26ad5b` |
+| `ghcr.io/marthydavid/riak:3.2.6` (default) | amd64, arm64 | `sha256:6065fa91aff487352f2f0baa63abe1902cec7337965562d907b31c272c7aed79` |
+| `ghcr.io/marthydavid/riak:3.0.16` | amd64 | `sha256:82a073ac52a3a35a8e44fadad58a4845de9110e9c81f75059c9bdff3cfc0b6e2` |
+
+- **Only `3.4.2` fixes CVE-2026-125713, CVE-2026-127291, CVE-2026-144197, CVE-2026-77861 and CVE-2026-123636.** Two of
+  them need no login over HTTP, even with Riak security on. **The default is still `3.2.6`, which has all five**, so that
+  no cluster changes its Riak version by itself. Set `spec.image` to move: from 3.2 directly, from 3.0 through 3.2. Read
+  [Security of the Riak images](security.md) first.
+- **All three stop a killed node from hiding its newest data.** After an out-of-memory kill, a node failure or a forced
+  pod deletion, Riak believed the Bitcask lock files of the dead process: it skipped its newest data and refused writes
+  to those partitions, while the pod and the `RiakCluster` were `Ready`. The data was still on disk and is
+  back after a start with the new image.
+- `riak-admin` no longer takes over 1 GB of memory, or hangs on 3.0, where the container runtime allows a very high
+  number of open files.
+
+`3.2.6` and `3.0.16` were rebuilt **under the same tag**, and Kubernetes nodes keep using the image they already have.
+To be sure, name the digest; the operator then restarts the nodes one at a time:
+
+```yaml
+spec:
+  image: ghcr.io/marthydavid/riak:3.2.6@sha256:6065fa91aff487352f2f0baa63abe1902cec7337965562d907b31c272c7aed79
+```
+
+`3.0.16` no longer has an arm64 image. It never became ready, and with TLS between the nodes it stalled under load.
+`3.4.0` is replaced by `3.4.2`; the tag `3.4` now means `3.4.2`.
+
+### New
+
+- **CPU and memory can change without a restart.** A change of `spec.resources` alone is applied to the running pods, one
+  at a time, on Kubernetes 1.33 and later. Where that is not possible the nodes restart as before.
+  `spec.rollout.inPlaceResize: false` turns it off. [Details](crds/riakcluster.md#changing-cpu-and-memory)
+- **Volumes can grow.** Raise `spec.storageSize`; the `StorageResized` condition reports progress or refusal.
+- **`spec.networkPolicy.clientsFrom` and `metricsFrom`** limit who can connect to Riak and its metrics.
+- **New clusters get a random Erlang cookie** in the Secret `<cluster>-erlang-cookie`. Keep that Secret. Existing
+  clusters keep the cookie they have.
+- **`image.digest`** in the chart pins the operator image.
+
+### Fixes
+
+- Changing `spec.storageSize` left the cluster `Failed` for good and blocked every other change.
+- Leaving out `spec.storageClassName` did not use the default StorageClass. New clusters only; volumes keep their class.
+- A `RiakUser` could wait forever for Riak security to be recorded as enabled.
+- `riak-admin` calls were refused over WebSockets and repeated over the deprecated SPDY protocol, because the ClusterRole
+  lacked `get` on `pods/exec`.
+- The operator is built with Go 1.27 and updated modules. The previous build contained 22 known vulnerabilities that its
+  code could reach; none are left. Its image no longer contains `kubectl` or a shell.
+
+### Good to know
+
+- **Going back to 1.2.1** works for clusters created there whose `storageSize` did not change; delete their NetworkPolicy
+  by hand. Do not go back with clusters created on 1.3.0: their nodes would restart with another Erlang cookie and lose
+  each other.
+- **If you run your own CA** as in the examples, set `privateKey.rotationPolicy: Never` on the CA certificate
+  ([mTLS](mtls.md)). Otherwise cert-manager can renew the CA with a new key at the same moment as the certificates it signs.
+- **Do not lower `spec.size` on a cluster with data.** The operator does not move the data off the removed nodes. The
+  documentation said otherwise.
+- On Riak 3.4 the metrics exporter stops working once Riak security is on.
+
 ## Operator 1.2.1 / chart 1.2.1
 
 Fixes editing users and buckets on Riak 3.0. No CRD or chart template changes, and no pod template change, so
