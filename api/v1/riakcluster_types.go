@@ -24,6 +24,7 @@ import (
 )
 
 // RiakClusterSpec defines the desired state of RiakCluster.
+// +kubebuilder:validation:XValidation:rule="!has(self.monitoring) || !has(self.monitoring.tls) || !has(self.monitoring.tls.enabled) || !self.monitoring.tls.enabled || (has(self.tls) && has(self.tls.enabled) && self.tls.enabled)",message="spec.monitoring.tls.enabled requires spec.tls.enabled"
 type RiakClusterSpec struct {
 	// Size is the number of nodes in the cluster.
 	// +kubebuilder:validation:Minimum=1
@@ -245,6 +246,20 @@ type MonitoringConfig struct {
 	// +kubebuilder:default=PodMonitor
 	// +optional
 	ScrapeKind string `json:"scrapeKind,omitempty"`
+
+	// TLS configures HTTPS for the metrics. On by default for clusters with spec.tls.
+	// +optional
+	TLS *MonitoringTLS `json:"tls,omitempty"`
+}
+
+// MonitoringTLS configures HTTPS for the metrics exporter.
+type MonitoringTLS struct {
+	// Enabled makes the exporter serve HTTPS instead of HTTP. Defaults to spec.tls.enabled.
+	// cert-manager issues its certificate into the Secret <cluster>-tls-metrics, from the
+	// issuer in spec.tls.certManager, and the PodMonitor or ServiceMonitor checks it against
+	// the CA in that Secret. A change restarts the Riak nodes one at a time.
+	// +optional
+	Enabled *bool `json:"enabled,omitempty"`
 }
 
 // Scrape object kinds for MonitoringConfig.ScrapeKind.

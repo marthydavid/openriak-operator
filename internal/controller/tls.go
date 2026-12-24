@@ -35,6 +35,9 @@ const (
 	certManagerVersion = "v1"
 	certManagerKind    = "Certificate"
 
+	usageDigitalSignature = "digital signature"
+	usageKeyEncipherment  = "key encipherment"
+
 	riakTLSPortName   = "https"
 	riakTLSPort       = int32(8443)
 	riakTLSVolumeName = "riak-tls"
@@ -142,8 +145,8 @@ func buildClusterCertificate(cluster *riakv1.RiakCluster) *unstructured.Unstruct
 				"usages": []interface{}{
 					"server auth",
 					"client auth",
-					"digital signature",
-					"key encipherment",
+					usageDigitalSignature,
+					usageKeyEncipherment,
 				},
 			},
 		},
@@ -183,8 +186,8 @@ func buildUserCertificate(riakUserName, namespace, riakUsername string, certRef 
 				},
 				"usages": []interface{}{
 					"client auth",
-					"digital signature",
-					"key encipherment",
+					usageDigitalSignature,
+					usageKeyEncipherment,
 				},
 			},
 		},

@@ -117,7 +117,9 @@ func isExternalUser(o opts, u int) bool {
 
 // certsEnabled reports whether clusters run with TLS: the stress clients and the
 // external-CA users both need it (client certificates only work over TLS).
-func (o opts) certsEnabled() bool { return o.stress || o.externalUsers > 0 || o.distTLS }
+func (o opts) certsEnabled() bool {
+	return o.stress || o.externalUsers > 0 || o.distTLS
+}
 
 // clusterTLS is the spec.tls the harness gives every cluster, or nil without TLS.
 // The server certificate always comes from the scale CA Issuer; with external

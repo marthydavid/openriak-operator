@@ -353,7 +353,8 @@ After convergence the harness checks that:
 - the cluster's PodMonitor selects every Riak pod (or its ServiceMonitor selects a Service) that exposes the `metrics` port, so Prometheus would find a target per node;
 - **every node** serves the exporter's Riak probe — scraped through the
   apiserver pod proxy (`/api/v1/namespaces/<ns>/pods/<pod>:7979/proxy/probe`),
-  so no Prometheus is needed — with `riak_node_gets_total`,
+  so no Prometheus is needed, or on clusters with TLS over HTTPS from the Riak
+  container, checking the certificate as Prometheus would — with `riak_node_gets_total`,
   `riak_node_puts_total`, `riak_vnode_gets_total`, `riak_memory_system` and
   `riak_ring_num_partitions` present;
 - `riak_ring_num_partitions` equals the cluster's configured `ring_size`, which

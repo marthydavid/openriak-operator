@@ -1,11 +1,24 @@
 # Release notes
 
+## Next operator release
+
+!!! warning "Metrics move to HTTPS on clusters with TLS"
+    Clusters with both `spec.tls` and `spec.monitoring` now serve their metrics over HTTPS. After the operator upgrade
+    their nodes restart once, one at a time, as soon as cert-manager has issued the certificate. The PodMonitor or
+    ServiceMonitor of the operator follows by itself.
+
+    **If you scrape the exporter with a configuration of your own, change it to HTTPS**, or set
+    `spec.monitoring.tls.enabled: false` before you upgrade to keep HTTP.
+    [What to configure](operator-configuration.md#metrics-over-https)
+
+The `RiakCluster` CRD has the new optional field `spec.monitoring.tls.enabled`; `helm upgrade` applies it.
+
 ## Riak image 3.4.2, rebuilt
 
 **Metrics work on Riak 3.4 with Riak security on.** Riak 3.4 refused the metrics exporter as soon as the first
 `RiakUser` turned security on. The image now lets connections from inside the pod read `/stats`, and only that,
 without a login ([details](security.md#why-342-is-compiled-from-source)). Everyone else still needs HTTPS and a user.
-The other images did not change, and neither did the operator.
+The other images did not change, and it works with every operator version.
 
 The tag is the same, and Kubernetes nodes keep using the image they already have. Ask the registry for the digest and
 name it in `spec.image`; the operator then restarts the nodes one at a time:

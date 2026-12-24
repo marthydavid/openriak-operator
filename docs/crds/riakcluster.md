@@ -9,6 +9,7 @@ A `RiakCluster` is a set of Riak nodes. The operator reconciles it into:
 | Headless Service | `<cluster>-headless` | Node-to-node traffic and stable pod DNS |
 | ConfigMap | — | Exporter mapping, when monitoring is enabled |
 | `Certificate` | `<cluster>-tls` | When TLS is enabled |
+| `Certificate` and ConfigMap | `<cluster>-tls-metrics` | With `spec.tls` and monitoring, for [metrics over HTTPS](../operator-configuration.md#metrics-over-https) |
 | `PodMonitor` or `ServiceMonitor` | — | When monitoring is enabled and the Prometheus Operator CRDs exist (`spec.monitoring.scrapeKind`) |
 | `NetworkPolicy` | `<cluster>` | Closes the node-to-node ports, see [Network isolation](../security.md#network-isolation) |
 | `PodDisruptionBudget` | `<cluster>` | Node drains take down one Riak node at a time |
@@ -83,6 +84,7 @@ spec:
 | `monitoring.enabled` | bool | `false` | Add a Prometheus exporter sidecar (and a scrape object, see `scrapeKind`) |
 | `monitoring.exporterImage` | string | operator default | Override the json_exporter image |
 | `monitoring.scrapeKind` | enum | `PodMonitor` | Prometheus Operator object the operator creates: `PodMonitor`, `ServiceMonitor` or `None` (bring your own) |
+| `monitoring.tls.enabled` | bool | same as `tls.enabled` | Serve the metrics over [HTTPS](../operator-configuration.md#metrics-over-https), with a certificate from the issuer in `tls.certManager` |
 | `monitoring.metricsConfig.configMapKeyRef` | `{name, key}` | built-in mapping | Your own json_exporter rules, from a ConfigMap in the cluster's namespace |
 | `servicePort` | int, 1024–65535 | `8087` | Port of the protobuf service |
 | `nodeSelector` | map | — | Restrict nodes the pods can schedule on |
