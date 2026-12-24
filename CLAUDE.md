@@ -140,7 +140,7 @@ All images are published to **GitHub Container Registry** under `ghcr.io/marthyd
 
 | Image | Registry path | Base |
 |-------|--------------|------|
-| Operator | `ghcr.io/marthydavid/openriak-operator:<tag>` | Go 1.27 / alpine |
+| Operator | `ghcr.io/marthydavid/openriak-operator:<tag>` | Go 1.27 / distroless static |
 | Riak KV 3.0 | `ghcr.io/marthydavid/riak:3.0.16` (alias `3.0`) | amd64 only: UBI8/el8 OTP22.3 |
 | Riak KV 3.2 (default, `latest`) | `ghcr.io/marthydavid/riak:3.2.6` (alias `3.2`) | amd64: UBI8/el8 OTP24; arm64: AL2023/graviton2 OTP24 |
 | Riak KV 3.4 | `ghcr.io/marthydavid/riak:3.4.2` (alias `3.4`) | UBI9 OTP26, both architectures; RPM compiled from source (`images/riak/source`) because upstream has no 3.4.2 package yet |

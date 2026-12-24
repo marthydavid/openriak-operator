@@ -25,7 +25,7 @@ A production-ready Kubernetes operator for managing Riak clusters with full life
 
 ## Prerequisites
 
-- Kubernetes 1.24+
+- Kubernetes 1.34 or later (what CI tests)
 - kubectl configured to access your cluster
 - Helm 3.8+ (for the recommended install path; OCI registry support)
 - A storage class available for persistent volumes
@@ -434,7 +434,7 @@ kubectl describe pod my-cluster-0
 kubectl get pvc
 
 # Check operator logs
-kubectl logs -n riak-system -l app.kubernetes.io/name=openriak-operator -c manager
+kubectl logs -n openriak-system -l app.kubernetes.io/name=openriak-operator -c manager
 
 # Check that storage class exists
 kubectl get storageclass
@@ -444,9 +444,6 @@ kubectl get storageclass
 ```bash
 # Verify cluster is Ready
 kubectl get riakcluster my-cluster
-
-# Check password secret
-kubectl get secret appuser-password
 
 # Check RiakUser status
 kubectl describe riakuser appuser
@@ -600,7 +597,7 @@ Apache License 2.0 - See LICENSE file for details
 For issues, questions, or feature requests:
 - Open an issue on GitHub
 - Check documentation for common problems
-- Review operator logs: `kubectl logs -n riak-system -l app.kubernetes.io/name=openriak-operator`
+- Review operator logs: `kubectl logs -n openriak-system -l app.kubernetes.io/name=openriak-operator`
 
 ## Roadmap
 

@@ -1,12 +1,12 @@
 # Vanilla Kubernetes reference
 
-Applies to upstream Kubernetes 1.24+ and distributions such as kind, minikube, k3s, EKS, GKE and AKS.
+Applies to upstream Kubernetes 1.34 or later and distributions such as kind, minikube, k3s, EKS, GKE and AKS.
 
 ## Requirements
 
 | Need | Details |
 |------|---------|
-| Kubernetes | 1.24+ |
+| Kubernetes | 1.34 or later is tested |
 | StorageClass | Dynamic provisioning for durable clusters. kind: `standard`; EKS: `gp3`; GKE: `standard-rwo`; AKS: `managed-csi`. Otherwise use `ephemeralStorage: true` |
 | cert-manager | Required for the cluster TLS certificate; also issues `RiakUser` certificates unless they come from an [external CA](../mtls.md#client-certificates-from-an-external-ca) |
 | Nodes | At least `spec.size` schedulable nodes (required hostname anti-affinity) |
@@ -68,7 +68,7 @@ pods are admitted; relax to `baseline` for the Riak namespace if not.
 
 ## Monitoring
 
-Set `spec.monitoring.enabled: true`. With the Prometheus Operator installed a `ServiceMonitor` is
+Set `spec.monitoring.enabled: true`. With the Prometheus Operator installed a `PodMonitor` is
 created; without it, scrape the exporter pods directly at
 `http://<pod>:7979/probe?module=riak&target=http://127.0.0.1:8098/stats`.
 
