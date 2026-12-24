@@ -59,6 +59,7 @@ After CI is green and the PR is merged (merge it yourself only if the user asked
 ```bash
 git checkout main && git pull --ff-only
 git tag v<op>          && git push origin v<op>
+# Wait until "Build Operator Image" for v<op> has succeeded: the chart workflow refuses to publish without the image.
 git tag chart-v<chart> && git push origin chart-v<chart>
 ```
 

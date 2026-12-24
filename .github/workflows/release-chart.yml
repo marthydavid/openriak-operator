@@ -92,6 +92,13 @@ jobs:
             exit 1
           fi
 
+      # Tag the operator (v*) first: a chart without its image leaves users with ImagePullBackOff.
+      - name: The operator image it installs is published
+        run: |
+          image=$(helm template smoke charts/openriak-operator | awk -F'"' '/image: .*openriak-operator:/ {print $2; exit}')
+          docker buildx imagetools inspect --raw "$image" |
+            jq -e '[.manifests[].platform.architecture | select(. != "unknown")] | sort == ["amd64", "arm64"]'
+
       - name: Log in to GHCR
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | \
