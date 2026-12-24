@@ -360,8 +360,8 @@ func (r *RiakClusterReconciler) reconcileMonitor(
 	obj.SetGroupVersionKind(gvk)
 	obj.SetName(scrapeObjectName(cluster))
 	obj.SetNamespace(cluster.Namespace)
-	useTLS, err := r.exporterUsesTLS(ctx, cluster)
-	if err != nil {
+	exporter, _, err := r.exporterMode(ctx, cluster)
+	if err != nil || exporter == exporterOff {
 		return err
 	}
 
@@ -373,7 +373,7 @@ func (r *RiakClusterReconciler) reconcileMonitor(
 					"cluster": cluster.Name,
 				},
 			},
-			endpointsField: []interface{}{exporterEndpoint(cluster, useTLS)},
+			endpointsField: []interface{}{exporterEndpoint(cluster, exporter == exporterHTTPS)},
 		}
 		// Copy the cluster label onto the series so dashboards and alerts can
 		// group by cluster, whichever monitor kind is used.
@@ -414,9 +414,9 @@ func (r *RiakClusterReconciler) deleteMonitor(
 
 // monitoringSidecars returns the metrics exporter sidecar(s) for the pod, or an
 // empty slice when monitoring is disabled.
-func monitoringSidecars(cluster *riakv1.RiakCluster, exporterTLS bool) []corev1.Container {
-	if !monitoringEnabled(cluster) {
+func monitoringSidecars(cluster *riakv1.RiakCluster, exporter exporterMode) []corev1.Container {
+	if exporter == exporterOff {
 		return nil
 	}
-	return []corev1.Container{exporterContainer(cluster, exporterTLS)}
+	return []corev1.Container{exporterContainer(cluster, exporter == exporterHTTPS)}
 }

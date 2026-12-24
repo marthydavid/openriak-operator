@@ -82,7 +82,7 @@ spec:
 | `tls.additionalClientCAs[]` | `{secretRef \| configMapRef: {name, key}}` | — | Extra CAs Riak trusts for client certificates (external CA users). See [External CA](../mtls.md#client-certificates-from-an-external-ca) |
 | `tls.distribution.enabled` | bool | `false` | Run the Erlang distribution (node-to-node, `riak-admin`) over mutual TLS (`inet_tls`), trusting the cluster CA only. Requires `tls.enabled`; changing it restarts every node into a split cluster. See [Erlang distribution](../mtls.md#erlang-distribution-over-mutual-tls) |
 | `monitoring.enabled` | bool | `false` | Add a Prometheus exporter sidecar (and a scrape object, see `scrapeKind`) |
-| `monitoring.exporterImage` | string | operator default | Override the json_exporter image |
+| `monitoring.exporterImage` | string | operator default | Override the json_exporter image; 0.6.0 or later for metrics over HTTPS |
 | `monitoring.scrapeKind` | enum | `PodMonitor` | Prometheus Operator object the operator creates: `PodMonitor`, `ServiceMonitor` or `None` (bring your own) |
 | `monitoring.tls.enabled` | bool | same as `tls.enabled` | Serve the metrics over [HTTPS](../operator-configuration.md#metrics-over-https), with a certificate from the issuer in `tls.certManager` |
 | `monitoring.metricsConfig.configMapKeyRef` | `{name, key}` | built-in mapping | Your own json_exporter rules, from a ConfigMap in the cluster's namespace |

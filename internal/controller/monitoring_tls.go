@@ -100,24 +100,60 @@ func (r *RiakClusterReconciler) reconcileExporterTLS(ctx context.Context, cluste
 	return err
 }
 
-// exporterUsesTLS reports whether the pod template is to have, or has, the exporter on HTTPS. A pod
-// that mounts a missing Secret does not start, so a running cluster stays on HTTP until its
-// certificate is there. Pods that start with TLS for the first time wait for the cluster's own
-// certificate from the same issuer anyway.
-func (r *RiakClusterReconciler) exporterUsesTLS(ctx context.Context, cluster *riakv1.RiakCluster) (bool, error) {
+// exporterMode is how the pod template has the exporter.
+type exporterMode int
+
+const (
+	exporterOff exporterMode = iota
+	exporterHTTP
+	exporterHTTPS
+)
+
+// exporterMode decides how the pod template has the exporter, and why it is not on HTTPS yet although
+// it should be.
+//
+// A pod that mounts a missing Secret does not start, so a running cluster changes only once its
+// certificate is there: an exporter on HTTP stays so, and a new one is not added before, which would
+// restart the nodes twice. Nor does it change during a rollout, because the remaining nodes would
+// then restart without waiting for transfers (see stsPartition). Pods that get TLS for the first
+// time wait for the cluster's own certificate from the same issuer anyway.
+func (r *RiakClusterReconciler) exporterMode(ctx context.Context, cluster *riakv1.RiakCluster) (exporterMode, string, error) {
+	if !monitoringEnabled(cluster) {
+		return exporterOff, "", nil
+	}
 	if !exporterTLSWanted(cluster) {
-		return false, nil
+		return exporterHTTP, "", nil
 	}
 	sts := &appsv1.StatefulSet{}
-	if err := r.Get(ctx, client.ObjectKeyFromObject(cluster), sts); err != nil {
-		return apierrors.IsNotFound(err), client.IgnoreNotFound(err)
+	if err := r.Get(ctx, client.ObjectKeyFromObject(cluster), sts); apierrors.IsNotFound(err) {
+		return exporterHTTPS, "", nil
+	} else if err != nil {
+		return exporterOff, "", err
 	}
-	has := func(volume string) bool {
-		return slices.ContainsFunc(sts.Spec.Template.Spec.Volumes, func(v corev1.Volume) bool { return v.Name == volume })
+	pod := sts.Spec.Template.Spec
+	mounts := func(volume string) bool {
+		return slices.ContainsFunc(pod.Volumes, func(v corev1.Volume) bool { return v.Name == volume })
 	}
-	if has(exporterTLSVolumeName) || !has(riakTLSVolumeName) {
-		return true, nil
+	if mounts(exporterTLSVolumeName) || !mounts(riakTLSVolumeName) {
+		return exporterHTTPS, "", nil
 	}
+	current, waiting := exporterOff, "waiting for "
+	if slices.ContainsFunc(pod.Containers, func(c corev1.Container) bool { return c.Name == exporterContainerName }) {
+		current, waiting = exporterHTTP, "still serving HTTP: waiting for "
+	}
+	issued, err := r.exporterCertificateIssued(ctx, cluster)
+	switch {
+	case err != nil:
+		return current, "", err
+	case !issued:
+		return current, waiting + "the Secret " + exporterTLSName(cluster.Name) + " with tls.crt, tls.key and ca.crt", nil
+	case rolloutInProgress(sts) || sts.Status.ObservedGeneration < sts.Generation:
+		return current, waiting + "the running rollout to finish", nil
+	}
+	return exporterHTTPS, "", nil
+}
+
+func (r *RiakClusterReconciler) exporterCertificateIssued(ctx context.Context, cluster *riakv1.RiakCluster) (bool, error) {
 	secret := &corev1.Secret{}
 	key := client.ObjectKey{Name: exporterTLSName(cluster.Name), Namespace: cluster.Namespace}
 	if err := reader(r.APIReader, r.Client).Get(ctx, key, secret); err != nil {

@@ -70,7 +70,8 @@ pods are admitted; relax to `baseline` for the Riak namespace if not.
 
 Set `spec.monitoring.enabled: true`. With the Prometheus Operator installed a `PodMonitor` is
 created; without it, scrape the exporter pods directly at
-`http://<pod>:7979/probe?module=riak&target=http://127.0.0.1:8098/stats`.
+`http://<pod>:7979/probe?module=riak&target=http://127.0.0.1:8098/stats`. Clusters with `spec.tls` serve
+[HTTPS](../operator-configuration.md#metrics-over-https) instead.
 
 ## Local development with kind
 

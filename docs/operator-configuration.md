@@ -120,7 +120,8 @@ What is exported and who scrapes it are independent settings, see
 [Choosing the scrape object](#choosing-the-scrape-object) and
 [Custom exporter rules](#custom-exporter-rules). Clusters without the Prometheus Operator are
 supported: the scrape object is skipped, and Prometheus can scrape the exporter directly at
-`http://<pod>:7979/probe?module=riak&target=http://127.0.0.1:8098/stats` (the exporter's own
+`http://<pod>:7979/probe?module=riak&target=http://127.0.0.1:8098/stats`, or with `https://` on clusters with
+`spec.tls` ([Metrics over HTTPS](#metrics-over-https)) (the exporter's own
 `/metrics` path serves only json_exporter's internal metrics, not Riak's).
 
 !!! note "Riak 3.4 with Riak security on needs our image"
@@ -187,9 +188,11 @@ On a cluster with `spec.tls`, the exporter serves its metrics over HTTPS. Other 
     serverName: my-cluster.my-namespace.svc
   ```
 
-- A running cluster moves to HTTPS once the Secret has `tls.crt`, `tls.key` and `ca.crt`; the nodes restart one at a
-  time. Until then it stays on HTTP and `status.monitoringStatus.exporterError` says what is missing. While the nodes
-  restart, Prometheus cannot scrape those that still serve HTTP.
+- A running cluster moves to HTTPS once the Secret has `tls.crt`, `tls.key` and `ca.crt` and no other rolling update is
+  running; the nodes then restart one at a time. Until then an exporter on HTTP stays there, a new one is not added yet,
+  and `status.monitoringStatus.exporterError` says what the operator waits for. While the nodes restart, Prometheus
+  cannot scrape those that still serve HTTP.
+- `spec.monitoring.exporterImage` must be json_exporter 0.6.0 or later.
 - `spec.monitoring.tls.enabled: false` keeps plain HTTP.
 
 This encrypts the way from Prometheus to the exporter and proves which exporter answers. It does not limit who can
