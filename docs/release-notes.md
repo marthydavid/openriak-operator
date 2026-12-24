@@ -21,6 +21,12 @@
 The `RiakCluster` CRD has the new optional field `spec.monitoring.tls.enabled`; `helm upgrade` applies it. If you manage
 the CRDs yourself, apply them before the operator.
 
+### Fixes
+
+- A new or growing cluster could stay in `Creating` for good. Riak refuses to commit joins while its ring still settles;
+  the operator ignored that and never tried again. It now does, and logs Riak's reply. A cluster stuck this way recovers
+  after the upgrade.
+
 ## Riak image 3.4.2, rebuilt
 
 **Metrics work on Riak 3.4 with Riak security on.** Riak 3.4 refused the metrics exporter as soon as the first
