@@ -243,7 +243,10 @@ Apply the CRD from `config/crd/bases` first (server-side apply). A harness run t
   cookies split the ring), so only a cluster without a StatefulSet gets a generated one.
 - The exporter must not get a Riak user: Riak checks no grants on the AAE fold endpoints (`/erase`), and the
   exporter fetches any URL its caller names.
-- Live checks for these: `hack/e2e-resize.sh`, `hack/e2e-isolation.sh`, `hack/e2e-upgrade.sh`; CI runs all three.
+- `images/riak/scripts/entrypoint.sh`: the stale-lock cleanup must run before Riak starts and only under the volume's flock.
+- Live checks for these: `hack/e2e-resize.sh`, `hack/e2e-isolation.sh`, `hack/e2e-upgrade.sh`, `hack/e2e-crash.sh`; CI runs them all.
+- Never run `go test ./...` or `./test/...` blindly with a real cluster selected: `test/e2e` manages CRDs. It skips unless
+  the context is a kind cluster; keep that guard.
 
 ## Finalizer Pattern
 
