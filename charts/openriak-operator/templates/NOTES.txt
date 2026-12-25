@@ -13,3 +13,13 @@ Quick start:
   kubectl apply -f https://raw.githubusercontent.com/marthydavid/openriak-operator/main/examples/0-local-dev-cluster.yaml
 
 Documentation: https://github.com/marthydavid/openriak-operator/tree/main/docs
+{{- if .Release.IsUpgrade }}
+
+*******************************************************************************
+WARNING: 1.5.0 has breaking changes. Do NOT just run "helm rollback" to 1.4.0 or
+earlier: it can restart ALL Riak nodes without waiting for data transfers.
+Follow the steps for going back, and check the new permissions if you manage
+RBAC yourself:
+  https://marthydavid.github.io/openriak-operator/release-notes/
+*******************************************************************************
+{{- end }}

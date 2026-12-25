@@ -6,8 +6,8 @@ TLS (cert-manager) and mTLS client-certificate users (cert-manager or external C
 
 | | |
 |---|---|
-| Chart version | `1.4.0` (`Chart.yaml` `version`) |
-| Operator image | `ghcr.io/marthydavid/openriak-operator:1.4.0` (tag defaults to `appVersion`) |
+| Chart version | `1.5.0` (`Chart.yaml` `version`) |
+| Operator image | `ghcr.io/marthydavid/openriak-operator:1.5.0` (tag defaults to `appVersion`) |
 | Default Riak image | `ghcr.io/marthydavid/riak:3.2.6` (3.0, 3.2 and 3.4 are published) |
 
 ## Prerequisites
@@ -25,7 +25,7 @@ TLS (cert-manager) and mTLS client-certificate users (cert-manager or external C
 From the OCI registry (published by the chart release workflow):
 
 ```bash
-helm install openriak-operator oci://ghcr.io/marthydavid/charts/openriak-operator --version 1.4.0 \
+helm install openriak-operator oci://ghcr.io/marthydavid/charts/openriak-operator --version 1.5.0 \
   --namespace openriak-system --create-namespace
 ```
 
@@ -48,8 +48,24 @@ Then create a cluster, for example
 
 ## Upgrade
 
+> [!CAUTION]
+> ## ⚠️ 1.5.0 has breaking changes. Read this before you upgrade
+>
+> The upgrade restarts no Riak node, but:
+>
+> - **You cannot simply roll back.** Going back to 1.4.0 without the
+>   [extra steps](https://marthydavid.github.io/openriak-operator/release-notes/#going-back-to-140) can restart **all Riak nodes without waiting for
+>   data transfers**. This includes `helm rollback`.
+> - **The operator needs new permissions:** `delete` on `pods` and `create` on `pods/eviction`. With `rbac.create=false`, add
+>   them **before** the upgrade.
+> - **PodDisruptionBudgets now apply to the operator.** If a budget of your own covers the Riak pods, restarts are blocked until
+>   you remove it or set `spec.podDisruptionBudget.enabled: false`.
+> - **`kubectl rollout status` no longer works** on the Riak StatefulSets.
+>
+> [All breaking changes](https://marthydavid.github.io/openriak-operator/release-notes/#operator-150-chart-150)
+
 ```bash
-helm upgrade openriak-operator oci://ghcr.io/marthydavid/charts/openriak-operator --version 1.4.0 \
+helm upgrade openriak-operator oci://ghcr.io/marthydavid/charts/openriak-operator --version 1.5.0 \
   --namespace openriak-system
 ```
 
@@ -66,7 +82,7 @@ with `exists and cannot be imported into the current release`. Pick one:
 
 ```bash
 # Helm 3.17 or later
-helm upgrade openriak-operator oci://ghcr.io/marthydavid/charts/openriak-operator --version 1.4.0 \
+helm upgrade openriak-operator oci://ghcr.io/marthydavid/charts/openriak-operator --version 1.5.0 \
   --namespace openriak-system --take-ownership
 ```
 

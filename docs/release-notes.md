@@ -1,15 +1,15 @@
 # Release notes
 
-## Next operator release
+## Operator 1.5.0 / chart 1.5.0
 
 Only the operator restarts Riak nodes now, so a rolling restart stays safe when something changes half-way
 ([#129](https://github.com/marthydavid/openriak-operator/issues/129)).
 
-!!! danger "Breaking changes"
+!!! danger "Breaking changes: read this before you upgrade"
     The upgrade restarts no node, also in the middle of a rolling restart, and no field of the `RiakCluster` changes. But:
 
-    - **Going back to 1.4.0 needs [extra steps](#going-back-to-140).** Without them 1.4.0 can restart all nodes without
-      waiting for Riak's transfers.
+    - **You cannot simply roll back.** Going back to 1.4.0 needs [extra steps](#going-back-to-140). Without them 1.4.0 can
+      restart **all nodes without waiting for Riak's transfers**. This includes `helm rollback`.
     - **The operator needs more permissions:** `delete` on `pods` and `create` on `pods/eviction`. `helm upgrade` adds them.
       With `rbac.create=false`, add them **before** the upgrade, or no change that needs a restart is rolled out
       (`RolloutBlocked` with the reason `Forbidden`).
