@@ -4,6 +4,22 @@
 
 A production-ready Kubernetes operator for managing Riak clusters with full lifecycle automation, user management, and bucket provisioning.
 
+> [!CAUTION]
+> ## ⚠️ 1.5.0 has breaking changes. Read this before you upgrade
+>
+> The upgrade restarts no Riak node, but:
+>
+> - **You cannot simply roll back.** Going back to 1.4.0 without the
+>   [extra steps](https://marthydavid.github.io/openriak-operator/release-notes/#going-back-to-140) can restart **all Riak nodes without waiting for
+>   data transfers**. This includes `helm rollback`.
+> - **The operator needs new permissions:** `delete` on `pods` and `create` on `pods/eviction`. With `rbac.create=false`, add
+>   them **before** the upgrade.
+> - **PodDisruptionBudgets now apply to the operator.** If a budget of your own covers the Riak pods, restarts are blocked until
+>   you remove it or set `spec.podDisruptionBudget.enabled: false`.
+> - **`kubectl rollout status` no longer works** on the Riak StatefulSets.
+>
+> [All breaking changes](https://marthydavid.github.io/openriak-operator/release-notes/#operator-150-chart-150)
+
 ## ✨ Features
 
 - **Cluster Lifecycle Management**: Automatic creation and management of Riak clusters using StatefulSets
