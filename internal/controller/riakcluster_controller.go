@@ -66,6 +66,8 @@ type RiakClusterReconciler struct {
 	// APIReader reads Secrets and ConfigMaps uncached (a cached Get would start an
 	// informer over every Secret in the cluster); nil falls back to Client.
 	APIReader client.Reader
+
+	clock func() time.Time // for tests; nil is time.Now
 }
 
 // +kubebuilder:rbac:groups=riak.openriak.io,resources=riakclusters,verbs=get;list;watch;create;update;patch;delete
@@ -79,7 +81,8 @@ type RiakClusterReconciler struct {
 // +kubebuilder:rbac:groups=core,resources=services,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=core,resources=configmaps,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=apps,resources=controllerrevisions,verbs=get
-// +kubebuilder:rbac:groups=core,resources=pods,verbs=get;list;watch;patch
+// +kubebuilder:rbac:groups=core,resources=pods,verbs=get;list;watch;patch;delete
+// +kubebuilder:rbac:groups=core,resources=pods/eviction,verbs=create
 // +kubebuilder:rbac:groups=core,resources=pods/resize,verbs=update
 // +kubebuilder:rbac:groups=core,resources=secrets,verbs=get;create;update
 // +kubebuilder:rbac:groups=core,resources=persistentvolumeclaims,verbs=get;list;watch;patch
@@ -481,17 +484,13 @@ func (r *RiakClusterReconciler) reconcileStatefulSet(ctx context.Context, cluste
 	}
 
 	_, err = controllerutil.CreateOrUpdate(ctx, r.Client, sts, func() error {
-		// sts holds the live object here; capture what the rollout needs before the spec is
-		// replaced below.
-		partition := stsPartition(sts, cluster.Spec.Size)
+		// sts holds the live object here: take what has to stay before the spec is replaced.
 		claims := dataVolumeClaimTemplates(cluster, sts)
 		sts.Spec = appsv1.StatefulSetSpec{
-			UpdateStrategy: appsv1.StatefulSetUpdateStrategy{
-				Type:          appsv1.RollingUpdateStatefulSetStrategyType,
-				RollingUpdate: &appsv1.RollingUpdateStatefulSetStrategy{Partition: &partition},
-			},
-			ServiceName: cluster.Name + "-headless",
-			Replicas:    &cluster.Spec.Size,
+			// The operator restarts the nodes itself, see rollout.go.
+			UpdateStrategy: appsv1.StatefulSetUpdateStrategy{Type: appsv1.OnDeleteStatefulSetStrategyType},
+			ServiceName:    cluster.Name + "-headless",
+			Replicas:       &cluster.Spec.Size,
 			Selector: &metav1.LabelSelector{
 				MatchLabels: map[string]string{
 					"app":     "riak",

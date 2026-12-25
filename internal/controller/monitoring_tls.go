@@ -114,8 +114,8 @@ const (
 //
 // A pod that mounts a missing Secret does not start, so a running cluster changes only once its
 // certificate is there: an exporter on HTTP stays so, and a new one is not added before, which would
-// restart the nodes twice. Nor does it change during a rollout, because the remaining nodes would
-// then restart without waiting for transfers (see stsPartition). Pods that get TLS for the first
+// restart the nodes twice. Nor does it change during a rollout, which would restart the nodes that are
+// done once more. Pods that get TLS for the first
 // time wait for the cluster's own certificate from the same issuer anyway.
 func (r *RiakClusterReconciler) exporterMode(ctx context.Context, cluster *riakv1.RiakCluster) (exporterMode, string, error) {
 	if !monitoringEnabled(cluster) {
@@ -147,7 +147,12 @@ func (r *RiakClusterReconciler) exporterMode(ctx context.Context, cluster *riakv
 		return current, "", err
 	case !issued:
 		return current, waiting + "the Secret " + exporterTLSName(cluster.Name) + " with tls.crt, tls.key and ca.crt", nil
-	case rolloutInProgress(sts) || sts.Status.ObservedGeneration < sts.Generation:
+	}
+	rolling, err := r.rolloutInProgress(ctx, cluster, sts)
+	if err != nil {
+		return current, "", err
+	}
+	if rolling {
 		return current, waiting + "the running rollout to finish", nil
 	}
 	return exporterHTTPS, "", nil

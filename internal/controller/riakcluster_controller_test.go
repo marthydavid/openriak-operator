@@ -577,12 +577,23 @@ var _ = Describe("RiakCluster Controller", func() {
 			Expect(k8sClient.Get(ctx, nn, sts)).To(Succeed())
 			return sts
 		}
-		// What the StatefulSet controller, which envtest lacks, reports during and after a rollout.
-		rollout := func(current, updated string) {
+		// What the StatefulSet controller, which envtest lacks, would make of it: the revision it wants
+		// and three Ready pods on the revision they have.
+		rollout := func(have, want string) {
 			sts := statefulSet()
-			sts.Status.ObservedGeneration = sts.Generation
-			sts.Status.CurrentRevision, sts.Status.UpdateRevision = current, updated
+			sts.Status.ObservedGeneration, sts.Status.UpdateRevision = sts.Generation, want
 			Expect(k8sClient.Status().Update(ctx, sts)).To(Succeed())
+			for i := range 3 {
+				pod := &corev1.Pod{
+					ObjectMeta: metav1.ObjectMeta{Name: fmt.Sprintf("%s-%d", clusterName, i), Namespace: ns,
+						Labels: map[string]string{"app": "riak", "cluster": clusterName, statefulSetRevisionLabel: have}},
+					Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "riak", Image: "x"}, {Name: exporterContainerName, Image: "x"}}},
+				}
+				_ = k8sClient.Delete(ctx, pod.DeepCopy(), client.GracePeriodSeconds(0))
+				Expect(k8sClient.Create(ctx, pod)).To(Succeed())
+				pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}
+				Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
+			}
 		}
 		hasExporter := func() bool {
 			return slices.ContainsFunc(statefulSet().Spec.Template.Spec.Containers,
@@ -632,6 +643,8 @@ var _ = Describe("RiakCluster Controller", func() {
 		}
 		AfterEach(func() {
 			cleanupCluster(clusterName)
+			Expect(k8sClient.DeleteAllOf(ctx, &corev1.Pod{}, client.InNamespace(ns),
+				client.MatchingLabels{"cluster": clusterName}, client.GracePeriodSeconds(0))).To(Succeed())
 			_ = k8sClient.Delete(ctx, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: tlsName.Name, Namespace: ns}})
 			_ = k8sClient.Delete(ctx, &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: tlsName.Name, Namespace: ns}})
 			cert := &unstructured.Unstructured{}
@@ -695,6 +708,7 @@ var _ = Describe("RiakCluster Controller", func() {
 
 			By("switching once the Secret is complete and nothing is rolling")
 			rollout("b", "b")
+			reconcileOnce() // notices that the rollout is finished
 			reconcileOnce()
 			expectHTTPS()
 

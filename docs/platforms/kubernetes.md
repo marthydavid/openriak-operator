@@ -24,7 +24,8 @@ Without it, pods fail with `Permission denied` on `/var/lib/riak/sys.config`.
 
 The operator's ClusterRole covers its three CRDs (+ status/finalizers), StatefulSets, Services,
 ConfigMaps, NetworkPolicies, Pods, PVCs, cert-manager `Certificates`, Prometheus `ServiceMonitors`,
-and resizing pods (`pods/resize`, and `patch` on pods to record the new revision) and PVCs (`patch`), and
+restarting nodes one at a time (`create` on `pods/eviction` for healthy pods, `delete` on pods for broken ones),
+resizing pods (`pods/resize`, and `patch` on pods to record the new revision) and PVCs (`patch`), and
 **`pods/exec` get and create** — Riak administration (`riak-admin`) is run inside the Riak pods through
 the Kubernetes exec API. If you restrict exec in your cluster (for example with admission policies),
 allow the operator's ServiceAccount.

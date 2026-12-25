@@ -19,6 +19,7 @@ package controller
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -26,6 +27,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	policyv1 "k8s.io/api/policy/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
@@ -43,13 +45,14 @@ import (
 // Riak only means the protobuf port accepts connections: handoff to the node that just came back
 // may still be running, so restarting the next node would take a second replica of some
 // partitions away. Like Strimzi (brokers only restart when partitions are in sync) and CNPG (one
-// instance at a time, only when the others are healthy), the operator therefore drives the
-// rollout itself:
+// instance at a time, only when the others are healthy), the operator therefore restarts the nodes
+// itself. The StatefulSet has the update strategy OnDelete: it creates every pod from the latest
+// template but never removes one because the template changed. reconcileRollout removes the pods
+// that are not on the latest revision, one at a time, highest ordinal first (the seed <name>-0
+// last), and only when the cluster is settled (clusterSettled).
 //
-//   - the StatefulSet's rollingUpdate.partition is held at spec.size, so a template change
-//     restarts nothing on its own (stsPartition);
-//   - reconcileRollout lowers it by one at a time, highest ordinal first (the seed <name>-0 is
-//     restarted last), and only when the cluster is settled (clusterSettled).
+// Which pods are outdated is read from the pods. status.currentRevision of the StatefulSet does not
+// help: with OnDelete some Kubernetes versions never update it.
 const (
 	conditionUpdateInProgress = "UpdateInProgress"
 	conditionRolloutBlocked   = "RolloutBlocked"
@@ -57,71 +60,57 @@ const (
 
 	statefulSetRevisionLabel = "controller-revision-hash"
 	defaultRolloutStall      = 30 * time.Minute
+
+	// brokenPodAfter is how long a pod is not Ready before the rollout takes it for broken rather
+	// than for starting.
+	brokenPodAfter = 5 * time.Minute
 )
 
 // rolloutPod is what the rollout needs to know about one Riak pod.
 type rolloutPod struct {
-	ordinal  int32
-	name     string
-	revision string
-	ready    bool
+	ordinal       int32
+	name          string
+	revision      string
+	ready         bool
+	notReadySince time.Time
+	pod           *corev1.Pod
 }
 
-// rolloutInProgress reports whether the StatefulSet has a pending revision it has not finished
-// rolling out. Both revisions are empty until the controller has seen the object once.
-func rolloutInProgress(sts *appsv1.StatefulSet) bool {
-	return sts.Status.UpdateRevision != "" && sts.Status.UpdateRevision != sts.Status.CurrentRevision
+// revisionKnown reports whether status.updateRevision describes the template in the spec.
+func revisionKnown(sts *appsv1.StatefulSet) bool {
+	return sts.Status.UpdateRevision != "" && sts.Status.ObservedGeneration >= sts.Generation
 }
 
-// livePartition is the partition currently set on an existing StatefulSet (0 when unset).
-func livePartition(sts *appsv1.StatefulSet) int32 {
-	if ru := sts.Spec.UpdateStrategy.RollingUpdate; ru != nil && ru.Partition != nil {
-		return *ru.Partition
-	}
-	return 0
-}
-
-// stsPartition is the partition the StatefulSet spec is written with on every reconcile.
-//
-// A new StatefulSet has no pods to protect (0). For an existing one the partition is held at
-// the replica count, so the pod template can change without a single pod restarting, and only
-// reconcileRollout lowers it. While a rollout is in progress the live value is kept, so the
-// reconcile that re-applies the spec does not undo the operator's progress. It is clamped to
-// the replica count, which also covers a scale-down mid-rollout.
-func stsPartition(existing *appsv1.StatefulSet, replicas int32) int32 {
-	if existing.UID == "" {
-		return 0
-	}
-	if rolloutInProgress(existing) {
-		return min(livePartition(existing), replicas)
-	}
-	return replicas
-}
-
-// rolloutNext decides the next partition. It returns partition unchanged with a reason while
-// the pods already updated (ordinal >= partition) are not all at the update revision and Ready;
-// otherwise partition-1, which restarts that ordinal. At partition 0 there is nothing left to
-// step: the StatefulSet controller finishes the last pod by itself.
-func rolloutNext(partition int32, replicas int32, updateRevision string, pods []rolloutPod) (int32, string) {
-	if partition <= 0 {
-		return 0, ""
-	}
-	byOrdinal := make(map[int32]rolloutPod, len(pods))
+// outdatedPods returns the pods that are not on the revision, highest ordinal first.
+func outdatedPods(pods []rolloutPod, revision string) []rolloutPod {
+	var out []rolloutPod
 	for _, p := range pods {
-		byOrdinal[p.ordinal] = p
-	}
-	for ord := partition; ord < replicas; ord++ {
-		p, ok := byOrdinal[ord]
-		switch {
-		case !ok:
-			return partition, fmt.Sprintf("pod %d is not created yet", ord)
-		case p.revision != updateRevision:
-			return partition, fmt.Sprintf("pod %s is not yet on the new revision", p.name)
-		case !p.ready:
-			return partition, fmt.Sprintf("pod %s is not Ready", p.name)
+		if p.revision != revision {
+			out = append(out, p)
 		}
 	}
-	return partition - 1, ""
+	slices.SortFunc(out, func(a, b rolloutPod) int { return int(b.ordinal - a.ordinal) })
+	return out
+}
+
+// brokenPod returns the outdated pod to replace although the cluster is not settled, if there is one:
+// it is down already, and the cluster cannot settle without it, for example because of a mistake in
+// the configuration that has been corrected since. Only the lowest ordinal that is down qualifies,
+// because the StatefulSet creates no pod while one with a lower ordinal is not Ready.
+func brokenPod(pods []rolloutPod, size int32, revision string, now time.Time) *rolloutPod {
+	for ord := int32(0); ord < size; ord++ {
+		i := slices.IndexFunc(pods, func(p rolloutPod) bool { return p.ordinal == ord })
+		if i < 0 {
+			return nil // about to be created
+		}
+		if p := pods[i]; !p.ready {
+			if p.revision != revision && now.Sub(p.notReadySince) >= brokenPodAfter {
+				return &p
+			}
+			return nil
+		}
+	}
+	return nil
 }
 
 func podOrdinal(name string) (int32, bool) {
@@ -136,75 +125,125 @@ func podOrdinal(name string) (int32, bool) {
 	return int32(n), true
 }
 
+// rolloutInProgress reports whether nodes are still to be restarted or not back yet.
+func (r *RiakClusterReconciler) rolloutInProgress(ctx context.Context, cluster *riakv1.RiakCluster, sts *appsv1.StatefulSet) (bool, error) {
+	if !revisionKnown(sts) || meta.IsStatusConditionTrue(cluster.Status.Conditions, conditionUpdateInProgress) {
+		return true, nil
+	}
+	pods, err := r.rolloutPods(ctx, cluster)
+	return len(outdatedPods(pods, sts.Status.UpdateRevision)) > 0, err
+}
+
 // reconcileRollout moves a pending pod-template change forward by one node when the cluster is
 // settled, and reports where it stands in the UpdateInProgress, RolloutBlocked and
 // RolloutStalled conditions. Errors are not fatal for the reconcile: it is retried on the next
 // requeue, and nothing restarts while it fails.
 func (r *RiakClusterReconciler) reconcileRollout(ctx context.Context, cluster *riakv1.RiakCluster) error {
+	// Not from the cache, which may still have the StatefulSet as it was before this reconcile
+	// changed its template: pods would be compared with a revision that is history.
 	sts := &appsv1.StatefulSet{}
-	if err := r.Get(ctx, client.ObjectKey{Name: cluster.Name, Namespace: cluster.Namespace}, sts); err != nil {
+	key := client.ObjectKey{Name: cluster.Name, Namespace: cluster.Namespace}
+	if err := reader(r.APIReader, r.Client).Get(ctx, key, sts); err != nil {
 		return client.IgnoreNotFound(err)
 	}
-	gen := cluster.Generation
-	if !rolloutInProgress(sts) {
-		clearRolloutConditions(cluster)
-		return nil
+	if !revisionKnown(sts) {
+		return nil // the StatefulSet controller is about to look at the change
 	}
-
-	replicas := cluster.Spec.Size
-	partition := livePartition(sts)
 	pods, err := r.rolloutPods(ctx, cluster)
 	if err != nil {
 		return err
 	}
-
-	next, blocked := rolloutNext(partition, replicas, sts.Status.UpdateRevision, pods)
-	if partition <= 0 {
-		setCondition(&cluster.Status.Conditions, conditionUpdateInProgress, true, gen, "Finishing",
-			"the last node is restarting on the new revision")
-		clearBlocked(cluster)
+	outdated := outdatedPods(pods, sts.Status.UpdateRevision)
+	if len(outdated) == 0 {
+		r.finishRollout(cluster, pods)
 		return nil
 	}
 	if cluster.Spec.Rollout != nil && cluster.Spec.Rollout.Paused {
 		r.markBlocked(cluster, "Paused", "the rollout is paused (spec.rollout.paused)", false)
 		return nil
 	}
-	// Nothing restarted yet: a change of CPU or memory alone may need no restart at all. It does
-	// not wait for a settled cluster, because more memory may be what a node needs to recover.
-	if partition >= replicas {
-		outcome, message, err := r.resizeInPlace(ctx, cluster, sts, pods)
-		if err != nil {
-			return err
-		}
-		if outcome != resizeNotPossible {
-			r.reportResize(cluster, outcome, message)
-			return nil
-		}
+	if broken := brokenPod(pods, cluster.Spec.Size, sts.Status.UpdateRevision, r.now()); broken != nil {
+		return r.restartNode(ctx, cluster, broken, len(outdated))
 	}
-	if blocked == "" {
-		if settled, why := r.clusterSettled(ctx, cluster, pods); !settled {
-			blocked = why
-		}
-	}
-	if blocked != "" {
-		r.markBlocked(cluster, "WaitingForCluster", blocked, true)
-		return nil
-	}
-
-	patch := client.MergeFrom(sts.DeepCopy())
-	sts.Spec.UpdateStrategy.RollingUpdate = &appsv1.RollingUpdateStatefulSetStrategy{Partition: &next}
-	if err := r.Patch(ctx, sts, patch); err != nil {
+	// A change of CPU or memory alone may need no restart at all. It does not wait for a settled
+	// cluster, because more memory may be what a node needs to recover.
+	outcome, message, err := r.resizeInPlace(ctx, cluster, sts, pods)
+	if err != nil {
 		return err
 	}
+	if outcome != resizeNotPossible {
+		r.reportResize(cluster, outcome, message)
+		return nil
+	}
+	if settled, why := r.clusterSettled(ctx, cluster, pods); !settled {
+		r.markBlocked(cluster, "WaitingForCluster", why, true)
+		return nil
+	}
+	return r.restartNode(ctx, cluster, &outdated[0], len(outdated))
+}
+
+func (r *RiakClusterReconciler) now() time.Time {
+	if r.clock != nil {
+		return r.clock()
+	}
+	return time.Now()
+}
+
+// finishRollout clears the conditions once every pod is on the latest revision, and back.
+func (r *RiakClusterReconciler) finishRollout(cluster *riakv1.RiakCluster, pods []rolloutPod) {
+	back := 0
+	for _, p := range pods {
+		if p.ready {
+			back++
+		}
+	}
+	if back < int(cluster.Spec.Size) && meta.IsStatusConditionTrue(cluster.Status.Conditions, conditionUpdateInProgress) {
+		setCondition(&cluster.Status.Conditions, conditionUpdateInProgress, true, cluster.Generation, "Finishing",
+			"all nodes are on the new revision, waiting for the last one to be Ready")
+		clearBlocked(cluster)
+		return
+	}
+	clearRolloutConditions(cluster)
+}
+
+// restartNode removes a pod; the StatefulSet creates it again from the latest template.
+//
+// A Ready pod is evicted, so that a node drain at the same moment cannot take a second Riak node
+// away. A pod that is not Ready is deleted: it counts as disrupted already, and the budget of a
+// single-node cluster would never let it go.
+func (r *RiakClusterReconciler) restartNode(ctx context.Context, cluster *riakv1.RiakCluster, p *rolloutPod, left int) error {
+	var err error
+	if p.ready {
+		err = r.SubResource("eviction").Create(ctx, p.pod, &policyv1.Eviction{
+			ObjectMeta:    metav1.ObjectMeta{Name: p.name, Namespace: cluster.Namespace},
+			DeleteOptions: &metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &p.pod.UID}},
+		})
+	} else {
+		err = r.Delete(ctx, p.pod, client.Preconditions{UID: &p.pod.UID, ResourceVersion: &p.pod.ResourceVersion})
+	}
+	switch {
+	case apierrors.IsNotFound(err), apierrors.IsConflict(err):
+		return nil // it changed meanwhile: look again on the next reconcile
+	case apierrors.IsTooManyRequests(err), p.ready && apierrors.IsInternalError(err):
+		// The budget is used up, or two budgets cover the pod, which eviction does not support.
+		r.markBlocked(cluster, "EvictionRefused", fmt.Sprintf("pod %s cannot be evicted: %v", p.name, err), true)
+		return nil
+	case apierrors.IsForbidden(err):
+		r.markBlocked(cluster, "Forbidden", fmt.Sprintf("the operator may not remove pod %s: %v", p.name, err), true)
+		return nil
+	case err != nil:
+		return fmt.Errorf("remove pod %s for the rolling restart: %w", p.name, err)
+	}
 	log.FromContext(ctx).Info("rolling update: restarting next Riak node", "cluster", cluster.Name,
-		"pod", fmt.Sprintf("%s-%d", cluster.Name, next), "partition", next)
-	setCondition(&cluster.Status.Conditions, conditionUpdateInProgress, true, gen, "Restarting",
-		fmt.Sprintf("restarting %s-%d (%d of %d nodes still on the old revision)", cluster.Name, next, next+1, replicas))
+		"pod", p.name, "ready", p.ready, "outdated", left)
+	setCondition(&cluster.Status.Conditions, conditionUpdateInProgress, true, cluster.Generation, "Restarting",
+		fmt.Sprintf("restarting %s (%d of %d nodes still on the old revision)", p.name, left, cluster.Spec.Size))
 	clearBlocked(cluster)
 	return nil
 }
 
-// rolloutPods lists the cluster's pods with their ordinal, revision and readiness.
+// rolloutPods lists the cluster's pods with their ordinal, revision and readiness, without those
+// that are being removed.
 func (r *RiakClusterReconciler) rolloutPods(ctx context.Context, cluster *riakv1.RiakCluster) ([]rolloutPod, error) {
 	list := &corev1.PodList{}
 	if err := r.List(ctx, list, client.InNamespace(cluster.Namespace),
@@ -215,11 +254,17 @@ func (r *RiakClusterReconciler) rolloutPods(ctx context.Context, cluster *riakv1
 	for i := range list.Items {
 		pod := &list.Items[i]
 		ord, ok := podOrdinal(pod.Name)
-		if !ok || !pod.DeletionTimestamp.IsZero() {
+		if !ok || ord >= cluster.Spec.Size || !pod.DeletionTimestamp.IsZero() {
 			continue
 		}
-		out = append(out, rolloutPod{ordinal: ord, name: pod.Name,
-			revision: pod.Labels[statefulSetRevisionLabel], ready: podIsReady(pod)})
+		p := rolloutPod{ordinal: ord, name: pod.Name, pod: pod,
+			revision: pod.Labels[statefulSetRevisionLabel], ready: podIsReady(pod), notReadySince: pod.CreationTimestamp.Time}
+		for _, c := range pod.Status.Conditions {
+			if c.Type == corev1.PodReady && c.LastTransitionTime.After(p.notReadySince) {
+				p.notReadySince = c.LastTransitionTime.Time
+			}
+		}
+		out = append(out, p)
 	}
 	return out, nil
 }

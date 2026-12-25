@@ -327,18 +327,26 @@ restart their members. Kubernetes' own rolling update moves on as soon as a pod 
 means port 8087 accepts connections: handoff to the node that just came back may still be running, and
 restarting the next node would take a second replica of some partitions away.
 
-The operator keeps the StatefulSet's `rollingUpdate.partition` at `spec.size`, so a template change restarts
-nothing by itself, and lowers it by one when the cluster is settled:
+The StatefulSet therefore has the update strategy `OnDelete`: Kubernetes creates every pod from the latest template,
+but only the operator removes pods because of a change. It looks for pods that are not on the latest template and
+restarts the next one when the cluster is settled:
 
 1. every pod is Ready and every node is a `valid` member of one ring (`riak-admin member-status`), and
 2. unless `spec.rollout.waitForTransfers` is `false`, `riak-admin transfers` reports no active or pending
-   handoff or ownership transfers (output it cannot read counts as busy), and
-3. the node restarted before is Ready and on the new revision.
+   handoff or ownership transfers (output it cannot read counts as busy).
+
+You can change or undo something at any time. The operator compares each pod with the latest template again, so only
+nodes that differ restart, under the same rules.
+
+**A node that is down goes first.** If a pod is not on the latest template and has not been Ready for five minutes, the
+operator replaces it without waiting for the ring or for transfers. The node is away already, and the cluster cannot
+settle without it. So if a mistake in the configuration keeps a node from starting, correct the `RiakCluster`; you
+do not have to delete the pod.
 
 The highest ordinal is restarted first and the seed pod `<name>-0` last. A pod gets
 `spec.terminationGracePeriodSeconds` (300 s by default) to run `riak stop`; a node that is killed instead needs
 crash recovery on its next start. A PodDisruptionBudget (`maxUnavailable: 1`) stops node drains from taking
-down a second Riak node while one is already away.
+down a second Riak node while one is already away. The operator evicts healthy pods, so it respects the budget as well.
 
 Watch it in the status conditions:
 
@@ -348,17 +356,22 @@ kubectl get riakcluster my-cluster -o jsonpath='{range .status.conditions[*]}{.t
 
 - `UpdateInProgress`: a rollout is running (`Restarting`, `Waiting` or `Finishing`).
 - `RolloutBlocked`: the next node is not restarted yet, with the reason (for example
-  `waiting for handoff and ownership transfers to finish: 'riak@...' waiting to handoff 4 partitions`).
+  `waiting for handoff and ownership transfers to finish: 'riak@...' waiting to handoff 4 partitions`). The reason
+  `EvictionRefused` means that a PodDisruptionBudget does not allow it now, for example during a node drain. If it stays,
+  look for a second budget that covers the Riak pods: Kubernetes evicts no pod that has two.
 - `RolloutStalled`: it has been blocked longer than `spec.rollout.stallTimeout`. The operator **keeps waiting
   and never forces a restart**: look at `riak-admin transfers` and `member-status` on the cluster. If a
   transfer will never finish and you accept the risk, set `spec.rollout.waitForTransfers: false`.
 
 Set `spec.rollout.paused: true` to stop after the node being restarted, for example to check the new
-version before the rest of the cluster follows.
+version before the rest of the cluster follows. A pod that Kubernetes has to create again meanwhile, after a crash of its
+machine or a node drain, gets the latest template even so.
+
+`kubectl rollout status` does not support this update strategy, and depending on the Kubernetes version
+`status.currentRevision` of the StatefulSet stays behind. To wait for the end of a rollout, wait until the `RiakCluster`
+is `Ready` and has no `UpdateInProgress` condition.
 
 Tune how fast transfers finish with `riakConfig.transfer_limit` (see [Riak configuration](#riak-configuration)).
-Existing clusters are rolled once by the operator upgrade that introduces this; the rollout then follows the
-rules above.
 
 ## Deleting
 
