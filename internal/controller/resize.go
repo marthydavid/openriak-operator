@@ -39,8 +39,9 @@ import (
 // Riak node. Kubernetes can change the resources of a running container instead (pods/resize, on by
 // default since 1.33, GA in 1.35), so when the resources of the Riak container are the only thing
 // the new StatefulSet revision changes, the operator resizes the pods one at a time and then marks
-// each as being on the new revision (its controller-revision-hash label, which is then true). The
-// StatefulSet controller sees all pods updated and completes the rollout by itself.
+// each as being on the new revision (its controller-revision-hash label, which is then true).
+// Whether that is possible is decided for each pod: after a change in the middle of a rollout the
+// pods can be on different revisions.
 //
 // Anything that cannot be done in place (an old API server, a change of QoS class, a node that is
 // too small) falls back to the rolling restart.
@@ -84,7 +85,7 @@ func (r *RiakClusterReconciler) resizeInPlace(
 		}
 	}
 	if len(pending) == 0 {
-		return resizeWaiting, "the StatefulSet controller is completing the update", nil
+		return resizeNotPossible, "", nil
 	}
 	sort.Slice(pending, func(i, j int) bool { return pending[i].ordinal > pending[j].ordinal })
 	next := pending[0]

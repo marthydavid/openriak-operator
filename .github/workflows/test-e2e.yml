@@ -361,6 +361,79 @@ jobs:
           path: /tmp/diag
           retention-days: 7
 
+  # ── Rolling restarts ─────────────────────────────────────────────────────────
+  # An operator upgrade, an undone change, a pause and a mistake, each in the middle of a rolling
+  # restart of three nodes with data.
+  rollout:
+    name: Rolling restarts that are interrupted
+    runs-on: ubuntu-latest
+    needs: build
+    timeout-minutes: 60
+    env:
+      RIAK_IMG: ghcr.io/marthydavid/riak:3.2.6
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '~1.27'
+
+      - name: Set up Helm
+        uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5.1.0
+
+      - name: Create a four-node Kind cluster
+        run: |
+          go install "sigs.k8s.io/kind@${KIND_VERSION}"
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+          "$(go env GOPATH)/bin/kind" create cluster --name e2e --wait 5m --config - <<'YAML'
+          kind: Cluster
+          apiVersion: kind.x-k8s.io/v1alpha4
+          nodes:
+            - role: control-plane
+            - role: worker
+            - role: worker
+            - role: worker
+          YAML
+
+      - name: Download image artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: operator-image-amd64
+          path: /tmp
+
+      - name: Build the Riak image from this branch and load the images
+        run: |
+          docker load < /tmp/operator-image.tar
+          images/riak/build.sh 3.2.6 "$RIAK_IMG"
+          kind load docker-image "$IMG" "$RIAK_IMG" --name e2e
+
+      # 1.4.0 is the last release that left the restarts to the StatefulSet.
+      - name: Interrupt rolling restarts
+        run: hack/e2e-rollout.sh 1.4.0 "$RIAK_IMG"
+
+      - name: Collect diagnostics
+        if: failure()
+        run: |
+          mkdir -p /tmp/diag && cd /tmp/diag
+          kubectl get pods,pvc,events -A -o wide > cluster.txt || true
+          kubectl describe pods -A > describe.txt || true
+          kubectl get riakclusters,riakusers,riakbuckets -A -o yaml > crs.yaml || true
+          kubectl logs -n openriak-system deploy/openriak-operator --tail=3000 > operator.log || true
+          for p in $(kubectl get pods -n riak-rollout -o name); do
+            kubectl logs -n riak-rollout "$p" --all-containers --tail=2000 > "$(basename "$p").log" || true
+            kubectl logs -n riak-rollout "$p" -c riak --previous --tail=2000 > "$(basename "$p").previous.log" 2>/dev/null || true
+          done
+
+      - name: Upload diagnostics
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rollout
+          path: /tmp/diag
+          retention-days: 7
+
   # ── Resize ───────────────────────────────────────────────────────────────────
   # CPU, memory and volumes of a running cluster, on the oldest and the newest Kubernetes we test:
   # in-place pod resize is beta in the first and stable in the second.

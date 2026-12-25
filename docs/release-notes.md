@@ -1,5 +1,60 @@
 # Release notes
 
+## Next operator release
+
+Only the operator restarts Riak nodes now, so a rolling restart stays safe when something changes half-way
+([#129](https://github.com/marthydavid/openriak-operator/issues/129)).
+
+!!! danger "Breaking changes"
+    The upgrade restarts no node, also in the middle of a rolling restart, and no field of the `RiakCluster` changes. But:
+
+    - **Going back to 1.4.0 needs [extra steps](#going-back-to-140).** Without them 1.4.0 can restart all nodes without
+      waiting for Riak's transfers.
+    - **The operator needs more permissions:** `delete` on `pods` and `create` on `pods/eviction`. `helm upgrade` adds them.
+      With `rbac.create=false`, add them **before** the upgrade, or no change that needs a restart is rolled out
+      (`RolloutBlocked` with the reason `Forbidden`).
+    - **PodDisruptionBudgets now apply to the operator too.** If a budget of your own covers the Riak pods, remove it or set
+      `spec.podDisruptionBudget.enabled: false`: Kubernetes evicts no pod that has two budgets.
+    - **A pod that Kubernetes creates again during a rolling restart**, after a crash of its machine or a node drain, gets
+      the new template, also while `spec.rollout.paused` is set. Before, it could come back with the old one.
+    - **`kubectl rollout status` does not work** for the StatefulSet of a `RiakCluster` any more, and its
+      `status.currentRevision` can stay behind. Wait for the `RiakCluster` to be `Ready` without an `UpdateInProgress`
+      condition instead.
+
+### Fixes
+
+- When something changed again during a rolling restart, for example because you undid the change, nodes that had
+  restarted already did so again **without waiting for Riak's transfers and despite `spec.rollout.paused`**. This affects 1.2.0 to
+  1.4.0.
+- A node that could not start because of a mistake in the `RiakCluster` stayed down after the mistake was corrected, until
+  somebody deleted the pod. The operator now replaces it once it has been down for five minutes. This includes new clusters
+  whose first node never started.
+- A rolling restart no longer takes a node away while a node drain has another one down.
+
+### Going back to 1.4.0
+
+1. Wait until no `RiakCluster` has an `UpdateInProgress` condition.
+2. Stop the operator:
+
+    ```bash
+    kubectl -n openriak-system scale deployment/openriak-operator --replicas=0
+    ```
+
+3. For each cluster, give the restarts back to the StatefulSet. The partition is the `spec.size` of the cluster:
+
+    ```bash
+    kubectl -n <namespace> patch statefulset <cluster> --type merge \
+      -p '{"spec":{"updateStrategy":{"type":"RollingUpdate","rollingUpdate":{"partition":3}}}}'
+    ```
+
+4. Wait until both revisions are the same:
+
+    ```bash
+    kubectl -n <namespace> get statefulset <cluster> -o jsonpath='{.status.currentRevision} {.status.updateRevision}{"\n"}'
+    ```
+
+5. Install 1.4.0 with `helm rollback` or `helm upgrade --version 1.4.0`.
+
 ## Operator 1.4.0 / chart 1.4.0
 
 Metrics are encrypted on clusters with TLS, and a cluster no longer gets stuck while its nodes join. For metrics on Riak

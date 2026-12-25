@@ -45,11 +45,11 @@ wait_for() { # description, timeout in seconds, command...
 
 # The rollout is complete, the cluster is Ready and every pod runs with memory limit $1.
 settled() {
-  local pair
-  for pair in $(k get statefulset "$CLUSTER" \
-    -o jsonpath='{.metadata.generation}={.status.observedGeneration} {.status.currentRevision}={.status.updateRevision}'); do
-    [[ "${pair%=*}" == "${pair#*=}" ]] || return 1
-  done
+  local generation observed revision
+  read -r generation observed revision < <(k get statefulset "$CLUSTER" \
+    -o jsonpath='{.metadata.generation} {.status.observedGeneration} {.status.updateRevision}{"\n"}')
+  [[ "$generation" == "$observed" ]] || return 1
+  [[ "$(pods '{.metadata.labels.controller-revision-hash}' | awk '{print $2}' | sort -u)" == "$revision" ]] || return 1
   [[ "$(status '{.status.phase}/{.status.readyNodes}')" == Ready/3 ]] || return 1
   [[ -z "$(status '{.status.conditions[?(@.type=="UpdateInProgress")].status}')" ]] || return 1
   [[ "$(pods '{.status.containerStatuses[?(@.name=="riak")].resources.limits.memory}' | awk '{print $2}' | sort -u)" == "$1" ]]

@@ -245,7 +245,9 @@ Apply the CRD from `config/crd/bases` first (server-side apply). A harness run t
 - The exporter must not get a Riak user: Riak checks no grants on the AAE fold endpoints (`/erase`), and the
   exporter fetches any URL its caller names.
 - `images/riak/scripts/entrypoint.sh`: the stale-lock cleanup must run before Riak starts and only under the volume's flock.
-- Live checks for these: `hack/e2e-resize.sh`, `hack/e2e-isolation.sh`, `hack/e2e-upgrade.sh`, `hack/e2e-crash.sh`; CI runs them all.
+- Only the operator restarts Riak nodes (`internal/controller/rollout.go`): the StatefulSet has `OnDelete`. Never read the end of a rollout
+  from `status.currentRevision`. `rollout_sim_test.go` simulates the StatefulSet controller; add interrupted rollouts there.
+- Live checks for these: `hack/e2e-rollout.sh`, `hack/e2e-resize.sh`, `hack/e2e-isolation.sh`, `hack/e2e-upgrade.sh`, `hack/e2e-crash.sh`; CI runs them all.
 - Never run `go test ./...` or `./test/...` blindly with a real cluster selected: `test/e2e` manages CRDs. It skips unless
   the context is a kind cluster; keep that guard.
 

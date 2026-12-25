@@ -20,10 +20,9 @@ atoms() {
     grep -oE '[0-9]+' | tail -1
 }
 wait_ready() { # image, timeout in seconds
-  local deadline=$((SECONDS + $2)) sts
+  local deadline=$((SECONDS + $2))
   while ((SECONDS < deadline)); do
-    sts="$(k get statefulset "$CLUSTER" -o jsonpath='{.status.currentRevision} {.status.updateRevision}' 2>/dev/null || true)"
-    if [[ "$(status '{.status.phase}/{.status.readyNodes}' 2>/dev/null || true)" == Ready/3 && "${sts% *}" == "${sts#* }" ]] &&
+    if [[ "$(status '{.status.phase}/{.status.readyNodes}/{.status.conditions[?(@.type=="UpdateInProgress")].status}' 2>/dev/null || true)" == Ready/3/ ]] &&
       [[ "$(k get pods -l app=riak -o jsonpath='{.items[*].spec.containers[?(@.name=="riak")].image}' | tr ' ' '\n' | sort | uniq -c | tr -s ' ')" == " 3 $1" ]]; then
       return 0
     fi
