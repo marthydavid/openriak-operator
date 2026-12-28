@@ -1,12 +1,20 @@
 # Release notes
 
-## Unreleased
+## Operator 1.5.1 / chart 1.5.1
+
+A small fix for the status of a rolling restart. The upgrade restarts no Riak node, the CRDs keep their schema, and you can
+go back to 1.5.0 with `helm rollback`. If you come from 1.4.0 or earlier, read the breaking changes of
+[1.5.0](#operator-150-chart-150) first.
 
 ### Fixes
 
 - During a rolling restart the `RolloutBlocked` condition had the reason `ResizingInPlace` while the restarted node came
   back, although nothing was resized. It is `WaitingForCluster` now
   ([#132](https://github.com/marthydavid/openriak-operator/issues/132)). Only the reported reason was wrong.
+
+### Changes you may notice
+
+- If an alert or a script of yours matches the reason `ResizingInPlace`, it now matches only real changes of CPU or memory.
 
 ## Operator 1.5.0 / chart 1.5.0
 
