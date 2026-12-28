@@ -492,8 +492,13 @@ jobs:
           ref: 6fab18ae4fc4f486193b618114eeb817d9929242 # v1.19.0
           path: csi-driver-host-path
 
+      # deploy.sh downloads files with a plain curl, which saves GitHub's error page as if it were YAML.
       - name: Install the CSI hostpath driver
+        env:
+          CURL_HOME: ${{ runner.temp }}/curl
         run: |
+          mkdir -p "$CURL_HOME"
+          printf 'fail\nretry = 5\nretry-all-errors\n' > "$CURL_HOME/.curlrc"
           kubectl apply -k "https://github.com/kubernetes-csi/external-snapshotter/client/config/crd?ref=${SNAPSHOTTER_VERSION}"
           csi-driver-host-path/deploy/kubernetes-latest/deploy.sh
           kubectl apply -f csi-driver-host-path/examples/csi-storageclass.yaml
