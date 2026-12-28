@@ -159,6 +159,19 @@ var _ = Describe("in-place resize", func() {
 		Expect(sameResources(getPod(0).Spec.Containers[0].Resources, big)).To(BeTrue())
 	})
 
+	It("does not call it a resize when a node that was restarted for another change is not Ready", func() {
+		sts := start(template("riak:1", small), template("riak:2", small))
+		pod := getPod(1)
+		pod.Labels[statefulSetRevisionLabel] = "resize-b"
+		Expect(k8sClient.Update(ctx, pod)).To(Succeed())
+		pod.Status.Conditions = []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionFalse}}
+		Expect(k8sClient.Status().Update(ctx, pod)).To(Succeed())
+
+		outcome, message := step(sts)
+		Expect(outcome).To(Equal(resizeNotPossible))
+		Expect(message).To(BeEmpty())
+	})
+
 	It("waits for room on the node, but restarts when the node can never fit the pod", func() {
 		sts := start(template("riak:1", small), template("riak:1", big))
 		step(sts)

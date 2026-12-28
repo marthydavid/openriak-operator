@@ -1,5 +1,13 @@
 # Release notes
 
+## Unreleased
+
+### Fixes
+
+- During a rolling restart the `RolloutBlocked` condition had the reason `ResizingInPlace` while the restarted node came
+  back, although nothing was resized. It is `WaitingForCluster` now
+  ([#132](https://github.com/marthydavid/openriak-operator/issues/132)). Only the reported reason was wrong.
+
 ## Operator 1.5.0 / chart 1.5.0
 
 Only the operator restarts Riak nodes now, so a rolling restart stays safe when something changes half-way

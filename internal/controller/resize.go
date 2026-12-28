@@ -74,14 +74,13 @@ func (r *RiakClusterReconciler) resizeInPlace(
 		return resizeWaiting, "the StatefulSet controller has not seen the change yet", nil
 	}
 	var pending []rolloutPod
+	unwell := ""
 	for _, p := range pods {
 		switch {
 		case p.revision != sts.Status.UpdateRevision:
 			pending = append(pending, p)
-		case !p.ready:
-			// Do not go on while a node that was already changed is unwell: with less memory
-			// the next one could follow it.
-			return resizeWaiting, fmt.Sprintf("pod %s is not Ready", p.name), nil
+		case !p.ready && unwell == "":
+			unwell = p.name
 		}
 	}
 	if len(pending) == 0 {
@@ -96,6 +95,11 @@ func (r *RiakClusterReconciler) resizeInPlace(
 	}
 	if !same {
 		return resizeNotPossible, "", nil
+	}
+	if unwell != "" {
+		// Do not go on while a node that was already changed is unwell: with less memory the
+		// next one could follow it.
+		return resizeWaiting, fmt.Sprintf("pod %s is not Ready", unwell), nil
 	}
 
 	pod := &corev1.Pod{}
