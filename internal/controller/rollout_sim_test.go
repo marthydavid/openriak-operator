@@ -395,6 +395,7 @@ var _ = Describe("rolling restarts, with a simulated StatefulSet controller", fu
 		s.rounds(12)
 		Expect(s.restarts).To(Equal([]int32{2}), "the other nodes keep running")
 		Expect(s.condition(conditionRolloutBlocked).Message).To(ContainSubstring("mistake-2 is not Ready"))
+		Expect(s.condition(conditionRolloutBlocked).Reason).To(Equal("WaitingForCluster"), "nothing is being resized")
 
 		s.change(image("riak:a"))
 		s.rounds(5)

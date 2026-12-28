@@ -355,8 +355,9 @@ kubectl get riakcluster my-cluster -o jsonpath='{range .status.conditions[*]}{.t
 ```
 
 - `UpdateInProgress`: a rollout is running (`Restarting`, `Waiting` or `Finishing`).
-- `RolloutBlocked`: the next node is not restarted yet, with the reason (for example
-  `waiting for handoff and ownership transfers to finish: 'riak@...' waiting to handoff 4 partitions`). The reason
+- `RolloutBlocked`: the next node is not restarted yet. The message says why (for example
+  `waiting for handoff and ownership transfers to finish: 'riak@...' waiting to handoff 4 partitions`). The reason is
+  `WaitingForCluster` for a restart and `ResizingInPlace` for a change of CPU or memory without one. The reason
   `EvictionRefused` means that a PodDisruptionBudget does not allow it now, for example during a node drain. If it stays,
   look for a second budget that covers the Riak pods: Kubernetes evicts no pod that has two.
 - `RolloutStalled`: it has been blocked longer than `spec.rollout.stallTimeout`. The operator **keeps waiting
